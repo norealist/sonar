@@ -15,8 +15,8 @@ android {
         applicationId = "com.sonar.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 4
-        versionName = "pre 1.2"
+        versionCode = 5
+        versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
