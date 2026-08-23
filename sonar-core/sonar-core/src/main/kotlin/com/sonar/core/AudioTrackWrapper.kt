@@ -134,6 +134,8 @@ class AudioTrackWrapper(
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
         } catch (_: Exception) {}
 
+        var totalFramesWritten = 0L
+
         while (true) {
             val paused = synchronized(lock) {
                 if (!active) return
@@ -176,10 +178,12 @@ class AudioTrackWrapper(
                         reportError(SonarError.ERR_OUTPUT_FORMAT)
                         return
                     }
+                    totalFramesWritten += written / frameBytes
                 }
                 frames == 0 -> {
                     when (NativeBridge.nativeGetState(handle)) {
                         PlayerState.COMPLETED.nativeValue -> {
+                            drainAudioTrack(totalFramesWritten)
                             if (deactivateIfActive()) onCompleted()
                             return
                         }
@@ -199,6 +203,23 @@ class AudioTrackWrapper(
                     reportError(SonarError.fromCode(frames))
                     return
                 }
+            }
+        }
+    }
+
+    private fun drainAudioTrack(targetFrames: Long) {
+        val timeoutMs = 1500L
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < timeoutMs) {
+            val played = audioTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            if (played >= targetFrames || audioTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                break
+            }
+            try {
+                Thread.sleep(15)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
             }
         }
     }

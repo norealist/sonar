@@ -60,6 +60,7 @@ private:
     std::condition_variable decodeCondition_;
     std::atomic<PlayerState> state_{PlayerState::IDLE};
     std::atomic<bool> stopDecode_{false};
+    std::atomic<bool> endOfStream_{false};
     std::thread decodeThread_;
 
     std::unique_ptr<IDecoder> decoder_;

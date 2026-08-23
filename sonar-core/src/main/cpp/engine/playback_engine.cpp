@@ -91,6 +91,7 @@ ErrorCode PlaybackEngine::open(const std::string& path) {
             ringFrames * std::min<std::size_t>(config_.prebufferPercent, 100) / 100));
         playedFrames_.store(0, std::memory_order_relaxed);
         consecutiveDecodeErrors_ = 0;
+        endOfStream_.store(false, std::memory_order_release);
         {
             std::lock_guard<std::mutex> errorLock(errorMutex_);
             lastError_ = ErrorCode::OK;
@@ -143,6 +144,7 @@ ErrorCode PlaybackEngine::openFd(int fd) {
             ringFrames * std::min<std::size_t>(config_.prebufferPercent, 100) / 100));
         playedFrames_.store(0, std::memory_order_relaxed);
         consecutiveDecodeErrors_ = 0;
+        endOfStream_.store(false, std::memory_order_release);
         {
             std::lock_guard<std::mutex> errorLock(errorMutex_);
             lastError_ = ErrorCode::OK;
@@ -206,6 +208,7 @@ ErrorCode PlaybackEngine::stop() {
     info_ = {};
     activeSampleRate_.store(0, std::memory_order_release);
     playedFrames_.store(0, std::memory_order_relaxed);
+    endOfStream_.store(false, std::memory_order_release);
     state_.store(PlayerState::IDLE, std::memory_order_release);
     return ErrorCode::OK;
 }
@@ -227,6 +230,7 @@ ErrorCode PlaybackEngine::seek(std::int64_t positionMs) {
                     static_cast<std::uint64_t>(info_.sampleRate) / 1000ULL,
                     std::memory_order_relaxed);
                 consecutiveDecodeErrors_ = 0;
+                endOfStream_.store(false, std::memory_order_release);
                 state_.store(before == PlayerState::PAUSED ? PlayerState::PAUSED
                                                            : before == PlayerState::OPENED
                                                                  ? PlayerState::OPENED
@@ -264,6 +268,10 @@ std::size_t PlaybackEngine::readPcm(void* output, std::size_t outputBytes, std::
     const std::size_t outputFrames = std::min(availableFrames, outputBytes / (sampleBytes * channels));
     const std::size_t frames = ring->read(readBuffer_.data(), outputFrames);
     if (frames == 0) {
+        if (endOfStream_.load(std::memory_order_acquire)) {
+            state_.store(PlayerState::COMPLETED, std::memory_order_release);
+            return 0;
+        }
         PlayerState expected = PlayerState::PLAYING;
         state_.compare_exchange_strong(expected, PlayerState::BUFFERING,
                                        std::memory_order_acq_rel);
@@ -273,6 +281,9 @@ std::size_t PlaybackEngine::readPcm(void* output, std::size_t outputBytes, std::
     const std::size_t converted = FormatConverter::convert(readBuffer_.data(), frames, channels,
                                                            encoding, output, outputBytes);
     playedFrames_.fetch_add(converted, std::memory_order_relaxed);
+    if (endOfStream_.load(std::memory_order_acquire) && ring->availableFrames() == 0) {
+        state_.store(PlayerState::COMPLETED, std::memory_order_release);
+    }
     decodeCondition_.notify_all();
     return converted;
 }
@@ -343,7 +354,11 @@ void PlaybackEngine::decodeLoop() {
         consecutiveDecodeErrors_ = 0;
         if (result.frames != 0) ring->write(decodeBuffer_.data(), result.frames);
         if (result.endOfStream) {
-            state_.store(PlayerState::COMPLETED, std::memory_order_release);
+            endOfStream_.store(true, std::memory_order_release);
+            std::unique_lock<std::mutex> eofLock(stateMutex_);
+            decodeCondition_.wait(eofLock, [this] {
+                return stopDecode_.load(std::memory_order_acquire) || !endOfStream_.load(std::memory_order_acquire);
+            });
             continue;
         }
         if (state_.load(std::memory_order_acquire) == PlayerState::BUFFERING &&
