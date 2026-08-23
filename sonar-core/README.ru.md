@@ -2,7 +2,7 @@
 
 Sonar Audio Core — локальное аудио-ядро для Android. Проект объединяет Kotlin host layer, тонкий JNI-мост и C++ engine для декодирования, буферизации и воспроизведения аудио.
 
-Основной артефакт проекта — Android-библиотека `:sonar-core`. Модуль `:test-harness` — минимальное приложение для проверки воспроизведения, metadata, output negotiation и переходов состояний на реальном устройстве.
+Библиотека `:sonar-core` входит в состав монорепозитория Sonar и обеспечивает воспроизведение звука для основного приложения `:sonar-app`.
 
 ## Возможности
 
@@ -15,36 +15,43 @@ Sonar Audio Core — локальное аудио-ядро для Android. Пр
 - Mono и stereo.
 - Канонический внутренний формат: interleaved PCM float32.
 - Runtime fallback вывода: `PCM_32BIT` → packed `PCM_24BIT` → `PCM_FLOAT` → `PCM_16BIT`.
+- Прямой стриминг через `FileDescriptor` (`nativeOpenFd`) и `/proc/self/fd` без копирования данных.
 - Стабильный Android audio session ID для внешних аудиоэффектов.
-- Lock-free SPSC ring buffer между decoder thread и write thread.
+- 1000 мс lock-free SPSC ring buffer между decoder thread и write thread.
+- Мгновенная пауза и возобновление без потери предзаполненного PCM-буфера.
+- Аппаратный дренаж буфера `AudioTrack` при завершении трека.
+- Поток вывода с приоритетом `THREAD_PRIORITY_URGENT_AUDIO` и интеграцией `WakeLock`.
 - Kotlin `AudioTrack` writer с безопасным release и подавлением устаревших ошибок.
 - JNI error codes вместо native exceptions.
 
-Ядро работает только с локальными файлами. AAC/M4A, DRM, network streams, multichannel output, resampling, gapless playback, playlist и DSP-эффекты находятся вне текущего scope.
+Ядро работает только с локальными файлами. AAC/M4A, DRM, network streams, multichannel output, resampling, gapless playback, playlist и DSP-эффекты находятся вне scope библиотеки.
 
 ## Структура проекта
 
 ```text
-sonar-core/
-├── sonar-core/                 Android library module
-│   ├── src/main/kotlin/         Kotlin host API и AudioTrack layer
-│   ├── src/main/cpp/            Gradle CMake entry point
-│   └── src/test/                Kotlin unit tests
-├── test-harness/                Минимальное Android verification app
-├── src/main/cpp/                Основное дерево native C++ исходников
-│   ├── buffer/                  Lock-free PCM ring buffer
-│   ├── decoder/                 Decoder interface, factory и codecs
-│   ├── engine/                  Playback engine и state machine
-│   ├── format/                  Float-to-output PCM conversion
-│   ├── jni/                     NativeBridge implementation
-│   └── third_party/             Pinned decoder dependencies
-├── cpp_test/                    Standalone native tests
-├── test_audio_files/            Reference audio files
-├── CODE_ARCHITECTURE.md         Архитектура текущей реализации
-└── ARCHITECTURE.md              Исходная подробная design specification
+repo/
+├── build.gradle.kts                 Shared plugin configuration
+├── settings.gradle.kts              Единый корень Gradle (:sonar-core, :sonar-app)
+├── sonar-core/                      Документация ядра и корневое native-дерево
+│   ├── sonar-core/                  Android library module
+│   │   ├── src/main/kotlin/         Kotlin host API и AudioTrack layer
+│   │   ├── src/main/cpp/            Gradle CMake entry point
+│   │   └── src/test/                Kotlin unit tests
+│   ├── src/main/cpp/                Основное дерево native C++ исходников
+│   │   ├── buffer/                  Lock-free PCM ring buffer
+│   │   ├── decoder/                 Decoder interface, factory и codecs
+│   │   ├── engine/                  Playback engine и state machine
+│   │   ├── format/                  Float-to-output PCM conversion
+│   │   ├── jni/                     NativeBridge implementation
+│   │   └── third_party/             Pinned decoder dependencies
+│   ├── cpp_test/                    Standalone native tests
+│   ├── test_audio_files/            Reference audio files
+│   ├── CODE_ARCHITECTURE.md         Архитектура текущей реализации
+│   └── PROJECT_ARCHITECTURE.md      Архитектурная спецификация проекта
+└── sonar-app/                       Основное Android-приложение
 ```
 
-Файл `sonar-core/src/main/cpp/CMakeLists.txt` является module-local entry point для Android Gradle Plugin и перенаправляет сборку в корневое authoritative native tree. Благодаря этому Android и standalone `cpp_test` используют один и тот же C++ код.
+Файл `sonar-core/sonar-core/src/main/cpp/CMakeLists.txt` является module-local entry point для Android Gradle Plugin и перенаправляет сборку в корневое authoritative native tree. Благодаря этому Android и standalone `cpp_test` используют один и тот же C++ код.
 
 ## Требования
 
@@ -75,17 +82,17 @@ $env:ANDROID_HOME = "C:\Users\<user>\AppData\Local\Android\Sdk"
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 ```
 
-Сборка библиотеки и test harness:
+Сборка библиотеки и приложения:
 
 ```powershell
-.\gradlew.bat :sonar-core:assembleDebug :test-harness:assembleDebug
+.\gradlew.bat :sonar-core:assembleDebug :sonar-app:assembleDebug
 ```
 
 Артефакты:
 
 ```text
-sonar-core/build/outputs/aar/sonar-core-debug.aar
-test-harness/build/outputs/apk/debug/test-harness-debug.apk
+sonar-core/sonar-core/build/outputs/aar/sonar-core-debug.aar
+sonar-app/build/outputs/apk/debug/sonar-app-debug.apk
 ```
 
 ## Тесты

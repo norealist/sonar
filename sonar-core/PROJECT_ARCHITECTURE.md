@@ -24,42 +24,37 @@ ui → sonar-app → sonar-core
 
 `sonar-core` must never depend on `sonar-app` or on the UI implementation.
 
-## 2. Recommended Repository Layout
+## 2. Monorepo Layout
 
-The recommended layout is one monorepo with separate projects/modules:
+The project is organized as a unified Gradle monorepo:
 
 ```text
 repo/
-├── settings.gradle.kts              Single Gradle root
+├── settings.gradle.kts              Single Gradle root (:sonar-core, :sonar-app)
 ├── build.gradle.kts                 Shared plugin configuration
 ├── gradlew
 ├── gradlew.bat
 │
-├── sonar-core/                      Reusable Android audio library
-│   ├── build.gradle.kts
-│   ├── src/main/kotlin/
-│   ├── src/main/cpp/
-│   ├── src/test/
-│   ├── src/androidTest/
-│   └── cpp_test/
+├── sonar-core/                      Authoritative native tree & docs
+│   ├── sonar-core/                  Reusable Android audio library module
+│   │   ├── build.gradle.kts
+│   │   ├── src/main/kotlin/
+│   │   ├── src/main/cpp/
+│   │   └── src/test/
+│   ├── src/main/cpp/                Authoritative C++ engine, buffer, codecs
+│   └── cpp_test/                    Standalone native tests
 │
-├── sonar-app/                       Main Android application
+├── sonar-app/                       Main Android application (Compose + MediaPlaybackService)
 │   ├── build.gradle.kts
 │   ├── src/main/kotlin/
 │   ├── src/main/res/
 │   ├── src/main/assets/
 │   └── src/main/AndroidManifest.xml
 │
-└── ui/                              HTML/CSS/JS source package
-    ├── src/
-    │   ├── html/
-    │   ├── css/
-    │   └── js/
-    ├── package.json
-    └── dist/
+└── ui/                              Design workspace and visual prototype reference
 ```
 
-The existing `sonar-core` project currently has its own Gradle root and contains the library module plus `test-harness`. That is suitable while the core is being developed independently. Once `sonar-app` is introduced into the same build, the preferred final state is one Gradle root at `repo/`.
+The unified Gradle root at `repo/settings.gradle.kts` connects both modules: `:sonar-core` as an audio library and `:sonar-app` as the primary application.
 
 ## 3. Module Responsibilities
 
@@ -462,22 +457,18 @@ player.release()
 
 `SonarPlayer.open()` releases the previous `AudioTrack`, stops the old native decoder, opens the new file, negotiates output, and creates a new track while keeping the same audio session ID.
 
-## 13. Migration Plan
-
-The current `sonar-core` project can be integrated incrementally:
-
-1. Create `repo/sonar-app` as the main Android application.
-2. Keep `sonar-core` as a separate library module.
-3. Move the existing `ui` source package under `repo/ui` if it is shared, or under `sonar-app/ui` if it is app-specific.
-4. Add a top-level `repo/settings.gradle.kts` including `:sonar-core` and `:sonar-app`.
-5. Point `:sonar-core` to the existing library module directory.
-6. Add `implementation(project(":sonar-core"))` to `sonar-app`.
-7. Create `PlayerViewModel` and `AppPlayerController` in `sonar-app`.
-8. Connect file picker and persisted URI storage.
-9. Connect HTML/JS through a WebView bridge if applicable.
-10. Add metadata, playlist, audio focus, and MediaSession at the app layer.
-11. Build and validate the app with MP3, FLAC, WAV, OGG/Vorbis, and OGG/Opus fixtures.
-12. Publish `sonar-core` as a versioned AAR or Maven artifact when the app/core boundary is stable.
+## 13. Monorepo Integration Status
+ 
+ The project migration has been fully accomplished:
+ 
+- ✅ **Monorepo setup**: `sonar-app` (application) and `sonar-core` (audio library) unified under one Gradle root.
+- ✅ **Source dependency**: `sonar-app/build.gradle.kts` depends on `implementation(project(":sonar-core"))`.
+- ✅ **Application controller**: `AppPlayerController` wraps `SonarPlayer` and coordinates playback commands with state flows.
+- ✅ **Native Compose UI**: `SonarApp` UI developed with Jetpack Compose, dynamic artwork palette derivation, and vector branding.
+- ✅ **MediaPlaybackService**: Foreground service with MediaSession, notification media controls, lock screen widget, and headset event routing.
+- ✅ **Power & Performance**: 1000 ms ring buffer, dual WakeLock protection, `URGENT_AUDIO` thread priority, and instant pause/resume.
+- ✅ **Storage streaming**: Direct `ParcelFileDescriptor` / `openFd` streaming from SAF storage.
+- ✅ **Format validation**: Verified across MP3, FLAC, WAV, OGG/Vorbis, and OGG/Opus formats.
 
 ## 14. Decision Summary
 

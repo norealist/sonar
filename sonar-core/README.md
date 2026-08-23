@@ -2,7 +2,7 @@
 
 Sonar Audio Core is a local-file audio playback core for Android. It combines a Kotlin host layer, a small JNI bridge, and a C++ decoding/playback engine.
 
-The project is intended to be embedded as the `:sonar-core` Android library. The `:test-harness` module is a minimal application used to verify playback, metadata, output-format negotiation, and player state transitions on a real device.
+The project is embedded as the `:sonar-core` Android library within the Sonar monorepo, providing authoritative audio playback for `:sonar-app`.
 
 ## Features
 
@@ -15,36 +15,43 @@ The project is intended to be embedded as the `:sonar-core` Android library. The
 - Mono and stereo playback.
 - Float32 interleaved PCM as the internal engine format.
 - Runtime output fallback through `PCM_32BIT`, packed `PCM_24BIT`, `PCM_FLOAT`, and `PCM_16BIT`.
+- Direct `FileDescriptor` (`nativeOpenFd`) and `/proc/self/fd` zero-copy storage streaming.
 - Stable Android audio session ID for external audio effects.
-- Lock-free native SPSC ring buffer between decoder and output reader.
+- 1000 ms lock-free native SPSC ring buffer between decoder and output reader.
+- Instant pause/resume with preserved in-memory PCM frames.
+- Hardware `AudioTrack` buffer drain on track completion.
+- Audio writer thread with `THREAD_PRIORITY_URGENT_AUDIO` and `SonarPlayer` WakeLock integration.
 - Kotlin `AudioTrack` writer with safe release and stale-error suppression.
 - JNI error codes instead of propagated native exceptions.
 
-The core handles local files only. AAC/M4A, DRM, network streams, multichannel output, resampling, gapless playback, playlists, and DSP effects are outside the current scope.
+The core handles local files only. AAC/M4A, DRM, network streams, multichannel output, resampling, gapless playback, playlists, and DSP effects are outside the library scope.
 
 ## Project Layout
 
 ```text
-sonar-core/
-├── sonar-core/                 Android library module
-│   ├── src/main/kotlin/         Kotlin host API and AudioTrack layer
-│   ├── src/main/cpp/            Gradle CMake entry point
-│   └── src/test/                Kotlin unit tests
-├── test-harness/                Minimal Android verification app
-├── src/main/cpp/                Authoritative native C++ source tree
-│   ├── buffer/                  Lock-free PCM ring buffer
-│   ├── decoder/                 Decoder interface, factory, and codecs
-│   ├── engine/                  Playback engine and state machine
-│   ├── format/                  Float-to-output PCM conversion
-│   ├── jni/                     NativeBridge implementation
-│   └── third_party/             Pinned decoder dependencies
-├── cpp_test/                    Standalone native smoke/reference tests
-├── test_audio_files/            Reference files used by native tests
-├── CODE_ARCHITECTURE.md         Current implementation architecture
-└── ARCHITECTURE.md              Original detailed design specification
+repo/
+├── build.gradle.kts                 Shared plugin configuration
+├── settings.gradle.kts              Single Gradle root (:sonar-core, :sonar-app)
+├── sonar-core/                      Core documentation and root native tree
+│   ├── sonar-core/                  Android library module
+│   │   ├── src/main/kotlin/         Kotlin host API and AudioTrack layer
+│   │   ├── src/main/cpp/            Gradle CMake entry point
+│   │   └── src/test/                Kotlin unit tests
+│   ├── src/main/cpp/                Authoritative native C++ source tree
+│   │   ├── buffer/                  Lock-free PCM ring buffer
+│   │   ├── decoder/                 Decoder interface, factory, and codecs
+│   │   ├── engine/                  Playback engine and state machine
+│   │   ├── format/                  Float-to-output PCM conversion
+│   │   ├── jni/                     NativeBridge implementation
+│   │   └── third_party/             Pinned decoder dependencies
+│   ├── cpp_test/                    Standalone native smoke/reference tests
+│   ├── test_audio_files/            Reference files used by native tests
+│   ├── CODE_ARCHITECTURE.md         Current implementation architecture
+│   └── PROJECT_ARCHITECTURE.md      Project architectural specification
+└── sonar-app/                       Main Android application
 ```
 
-The module-local CMake file at `sonar-core/src/main/cpp/CMakeLists.txt` forwards to the authoritative root native tree. This keeps the normal Android Gradle layout while allowing the standalone `cpp_test` target to build the same native sources.
+The module-local CMake file at `sonar-core/sonar-core/src/main/cpp/CMakeLists.txt` forwards to the authoritative root native tree. This keeps the normal Android Gradle layout while allowing the standalone `cpp_test` target to build the same native sources.
 
 ## Requirements
 
@@ -75,17 +82,17 @@ $env:ANDROID_HOME = "C:\Users\<user>\AppData\Local\Android\Sdk"
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 ```
 
-Build the library and test harness:
+Build the library and application:
 
 ```powershell
-.\gradlew.bat :sonar-core:assembleDebug :test-harness:assembleDebug
+.\gradlew.bat :sonar-core:assembleDebug :sonar-app:assembleDebug
 ```
 
 The outputs are:
 
 ```text
-sonar-core/build/outputs/aar/sonar-core-debug.aar
-test-harness/build/outputs/apk/debug/test-harness-debug.apk
+sonar-core/sonar-core/build/outputs/aar/sonar-core-debug.aar
+sonar-app/build/outputs/apk/debug/sonar-app-debug.apk
 ```
 
 ## Tests

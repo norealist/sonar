@@ -5,40 +5,46 @@
 Sonar Audio Core is a local-file Android playback library. It uses a pull-oriented output path:
 
 ```text
-URI/path
-  -> Kotlin URI materialization
-  -> NativeBridge.open()
+URI / path / FileDescriptor
+  -> Kotlin URI materialization or ParcelFileDescriptor
+  -> NativeBridge.open() / NativeBridge.openFd()
   -> DecoderFactory
   -> IDecoder
   -> float32 interleaved PCM
-  -> lock-free SPSC RingBuffer
+  -> lock-free SPSC RingBuffer (1000 ms headroom)
   -> NativeBridge.readPcm()
   -> FormatConverter
-  -> Kotlin AudioTrackWrapper
+  -> Kotlin AudioTrackWrapper (URGENT_AUDIO)
   -> Android AudioFlinger / device route / external effects
 ```
 
-The core does not own a playlist, media database, UI navigation, audio focus policy, DSP, or network transport. The test harness supplies only a small verification UI around the library.
+The core does not own a playlist, media database, UI navigation, audio focus policy, DSP, or network transport. These belong to the application layer (`sonar-app`).
 
 ## 2. Repository and Module Boundaries
 
 ```text
-root
-├── build.gradle.kts                         Plugin versions
-├── settings.gradle.kts                      :sonar-core and :test-harness
+repo/
+├── build.gradle.kts                         Shared plugin configuration
+├── settings.gradle.kts                      Single Gradle root (:sonar-core, :sonar-app)
 ├── gradle/wrapper/                          Gradle 9.5.0 wrapper
-├── sonar-core/                              Android library module
-│   ├── src/main/kotlin/com/sonar/core/      Host API
-│   ├── src/main/cpp/CMakeLists.txt          Forwarding CMake entry point
-│   ├── src/test/kotlin/                     JVM unit tests
-│   └── src/androidTest/kotlin/              Device contract tests
-├── test-harness/                            Android verification application
-├── src/main/cpp/                            Authoritative native source tree
-├── cpp_test/                                Standalone host-native tests
-└── test_audio_files/                        Native reference audio fixtures
+├── sonar-core/                              Authoritative native source tree & docs
+│   ├── sonar-core/                          Android library module
+│   │   ├── src/main/kotlin/com/sonar/core/  Host API and AudioTrack layer
+│   │   ├── src/main/cpp/CMakeLists.txt      Forwarding CMake entry point
+│   │   └── src/test/kotlin/                 JVM unit tests
+│   ├── src/main/cpp/                        Authoritative native C++ source tree
+│   │   ├── buffer/                          Lock-free PCM ring buffer
+│   │   ├── decoder/                         Decoder interface, factory, codecs
+│   │   ├── engine/                          Playback engine and state machine
+│   │   ├── format/                          Float-to-output PCM conversion
+│   │   ├── jni/                             NativeBridge implementation
+│   │   └── third_party/                     Pinned decoder dependencies
+│   ├── cpp_test/                            Standalone host-native tests
+│   └── test_audio_files/                    Native reference audio fixtures
+└── sonar-app/                               Main Android application module
 ```
 
-The Android module has the conventional `sonar-core/src/main/cpp` entry point, but the actual C++ implementation remains in the root `src/main/cpp` tree. The forwarding file uses `add_subdirectory()` so Gradle and standalone CMake compile the same targets and sources.
+The Android module has the conventional `sonar-core/sonar-core/src/main/cpp` entry point, but the actual C++ implementation remains in the root `sonar-core/src/main/cpp` tree. The forwarding file uses `add_subdirectory()` so Gradle and standalone CMake compile the same targets and sources.
 
 ## 3. Host Layer: Kotlin
 
@@ -51,6 +57,7 @@ The Android module has the conventional `sonar-core/src/main/cpp` entry point, b
 - The current `StreamInfo` and negotiated `OutputConfig`.
 - The active `AudioTrackWrapper`.
 - High-resolution output preference and last error state.
+- Integrated `PowerManager.WakeLock` (`"Sonar:CoreWakeLock"`) acquired during active playback.
 
 Its lifecycle is:
 
@@ -65,11 +72,11 @@ create
   -> release
 ```
 
-When opening a `content://` URI, the host obtains a `ParcelFileDescriptor` from `ContentResolver` and passes the direct process descriptor path (`/proc/self/fd/<fd>`) to native code. This streams audio directly from storage without copying files or consuming application cache space.
+When opening a `content://` URI, the host obtains a `ParcelFileDescriptor` from `ContentResolver` and passes the direct file descriptor to native code via `NativeBridge.nativeOpenFd(handle, fd)`. This streams audio directly from storage without copying files or consuming application cache space.
 
 ### `NativeBridge`
 
-`NativeBridge` contains only external declarations and loads `libsonar_core`. It exposes lifecycle, control, PCM pull, stream-info, state, position, error, and output-format functions. The JNI implementation validates handles and direct buffers, catches native exceptions, and returns error codes instead of allowing exceptions to cross the JNI boundary.
+`NativeBridge` contains external declarations and loads `libsonar_core`. It exposes lifecycle, control, PCM pull, stream-info, state, position, error, `openFd`, and output-format functions. The JNI implementation validates handles and direct buffers, catches native exceptions, and returns error codes instead of allowing exceptions to cross the JNI boundary.
 
 ### `OutputConfigNegotiator`
 
@@ -95,10 +102,13 @@ High-resolution is never requested for 16-bit or lossy sources (`mp3`, `opus`). 
 
 `AudioTrackWrapper` owns one `AudioTrack` and one dedicated blocking write thread. It:
 
+- Sets thread priority to `Process.THREAD_PRIORITY_URGENT_AUDIO` on startup.
 - Allocates one direct PCM buffer for the write loop.
 - Pulls frames through `nativeReadPcm()`.
 - Writes using `AudioTrack.WRITE_BLOCKING`.
-- Handles `PLAYING`, buffering, completion, decoder errors, and output errors.
+- Employs `@Volatile private var isPaused = false` for instant pause without desync.
+- Auto-recovers `AudioTrack.PLAYSTATE_PLAYING` if interrupted.
+- Drains the hardware audio buffer via `playbackHeadPosition` before calling `onCompleted()`.
 - Stops the track before joining the writer during release.
 - Suppresses callbacks from a writer that was already deactivated during track replacement.
 
@@ -113,7 +123,7 @@ The session ID is generated once per `SonarPlayer` lifecycle and passed into eve
 - `StreamInfo`: sample rate, channel count, duration, source depth, and codec.
 - `PlayerState`: `IDLE`, `OPENED`, `BUFFERING`, `PLAYING`, `PAUSED`, `COMPLETED`, `ERROR`.
 - `SonarError`: stable integer error codes and messages.
-- `PlayerConfig`: latency, write chunk, ring duration, prebuffer percentage, and decoder error threshold.
+- `PlayerConfig`: default latency (250 ms), write chunk (2048 frames), ring duration (1000 ms), prebuffer percentage (25%), and max consecutive decode errors (50).
 - `OutputConfig`: Android output encoding plus human-readable display information.
 
 ## 4. JNI Boundary
@@ -136,13 +146,13 @@ Native handles are stored in a synchronized registry. A handle must be present i
 
 Important operations:
 
-- `open()`: stop old resources, create a decoder, allocate stream-sized buffers, and expose stream info.
+- `open()` / `openFd()`: stop old resources, create a decoder, allocate stream-sized buffers, and expose stream info.
 - `play()`: transition `OPENED` or `PAUSED` to `BUFFERING` and start/notify decoding.
-- `pause()`: transition active playback to `PAUSED`.
-- `resume()`: transition `PAUSED` to `PLAYING`.
+- `pause()`: transition active playback to `PAUSED`; `readPcm()` returns 0 without draining the ring buffer to preserve pre-buffered PCM.
+- `resume()`: transition `PAUSED` to `PLAYING` and wake decode thread with preserved buffer for 0 ms latency.
 - `stop()`: stop/join decoding, close the decoder, reset buffers, and return to `IDLE`.
 - `seek()`: stop decoding, seek the decoder, reset the ring, restore the appropriate state, and restart when needed.
-- `readPcm()`: consume float frames from the ring and convert them into the requested output encoding.
+- `readPcm()`: consume float frames from the ring and convert them into the requested output encoding. When `endOfStream_` is reached, it continues draining until `availableFrames() == 0` before transitioning to `PlayerState::COMPLETED`.
 - `setOutputFormat()`: atomically change the conversion encoding after validating it.
 
 ### State Flow
@@ -159,10 +169,10 @@ IDLE --open--> OPENED --play--> BUFFERING --prebuffer--> PLAYING
 
 Any active state --stop--> IDLE
 Decoder or lifecycle failure --> ERROR
-End of decoder input --> COMPLETED
+End of decoder stream & ring drained --> COMPLETED
 ```
 
-The Kotlin write loop observes `COMPLETED` and drains the remaining PCM before ending its writer thread.
+When the decoder reaches EOF, it marks `endOfStream_ = true`. The engine continues feeding the remaining ring buffer frames to `readPcm()`. Once the ring is completely empty, the state transitions to `COMPLETED`. The Kotlin `AudioTrackWrapper` then drains the physical Android `AudioTrack` buffer (`drainAudioTrack()`) before triggering `onCompleted()`.
 
 ### `RingBuffer`
 
@@ -275,13 +285,13 @@ Native errors are converted into integer codes and optional text. Kotlin output 
 
 The core does not implement EQ, DVC, bass boost, reverb, or other DSP. It creates a standard `USAGE_MEDIA` / `CONTENT_TYPE_MUSIC` `AudioTrack` and exposes the stable session ID. External effects may alter the actual output encoding or sample path; this is expected Android behavior and is reported by the current output description rather than hidden.
 
-## 12. Known Limitations
+## 12. Library Scope and Application Boundary
 
-- AAC/M4A is not implemented.
+- AAC/M4A is not implemented in the core.
 - Only mono and stereo are supported.
 - No resampling is performed by the core.
-- No playlist manager or media catalog is included.
+- No playlist manager or media catalog is included in `sonar-core` (managed at the application layer in `sonar-app`).
 - `next(uri)` and `previous(uri)` reopen the URI supplied by the caller; playlist ordering belongs to the application layer.
 - No gapless playback or crossfade.
-- No Android `MediaSession`, notification controls, audio-focus policy, or process-death recovery.
+- Android `MediaSession`, notification controls, foreground service (`MediaPlaybackService`), and lock screen widgets are implemented in `sonar-app`, while `sonar-core` remains a pure, focused audio engine.
 - Bit depth accepted by `AudioTrack` does not guarantee bit-perfect delivery through AudioFlinger, EQ/DVC, or the hardware route.
