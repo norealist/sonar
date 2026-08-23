@@ -105,7 +105,8 @@ Deezer track playback and remote track importing are not implemented.
 Android runtime assets are stored inside `sonar-app` and are independent from the local visual prototype:
 
 ```text
-sonar-app/src/main/assets/logo2.png
+sonar-app/src/main/assets/appicon-vector.svg
+sonar-app/src/main/res/drawable/ic_sonar.xml
 sonar-app/src/main/assets/deezer-logo.png
 sonar-app/src/main/res/font/doto_black.ttf
 ```
