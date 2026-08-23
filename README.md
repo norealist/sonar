@@ -127,8 +127,6 @@ sonar-app/src/main/assets/deezer-logo.png
 sonar-app/src/main/res/font/doto_black.ttf
 ```
 
-The former repository-level `ui/` directory is ignored by Git and remains available locally as a design/reference workspace. It is not required for an Android build.
-
 ## Build
 
 Build the debug APK:
@@ -170,7 +168,8 @@ for the Deezer trademark and branding notice.
 
 - Remote audio streaming and cloud playlist sync are outside the current scope (local audio player).
 - Deezer integration provides artist metadata, statistics, and artwork only; remote Deezer track playback is not implemented.
-- Actual hardware bit depth and sample rate delivery depend on device AudioTrack HAL and external DSP/mixer routing.
+- >[!WARNING]
+  > **Actual hardware bit depth and sample rate delivery depend on device AudioTrack HAL and external DSP/mixer routing**.
 
 ## Branches
 
