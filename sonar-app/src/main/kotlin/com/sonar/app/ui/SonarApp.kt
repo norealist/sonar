@@ -150,6 +150,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.painterResource
 import com.sonar.app.BatteryOptimizationHelper
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
@@ -483,7 +484,12 @@ private fun LibraryScreen(
         Box(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                AssetImage("logo2.png", "SONAR logo", Modifier.size(28.dp), ColorFilter.tint(Color.White))
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonar),
+                    contentDescription = "SONAR logo",
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp),
+                )
                 Text("SONAR", color = Color.White, fontFamily = SonarLogoFont, fontSize = 35.2.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp, modifier = Modifier.weight(1f).padding(start = 14.dp))
                 IconButton(onClick = { searchOpen = !searchOpen }, modifier = Modifier.size(40.dp)) {
                     Icon(if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search, stringResource(if (searchOpen) R.string.search_close else R.string.search_open), tint = Color.White, modifier = Modifier.size(25.dp))
@@ -1322,7 +1328,12 @@ private fun AboutScreen(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AssetImage("logo2.png", "SONAR logo", Modifier.size(28.dp), ColorFilter.tint(Color.White))
+                Icon(
+                    painter = painterResource(R.drawable.ic_sonar),
+                    contentDescription = "SONAR logo",
+                    tint = Color.White,
+                    modifier = Modifier.size(36.dp),
+                )
                 Text(
                     "SONAR",
                     color = Color.White,
