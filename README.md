@@ -2,6 +2,11 @@
 
 [![Release](https://img.shields.io/github/v/release/norealist/sonar)](https://github.com/norealist/sonar/releases)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Android-3DDC84.svg?logo=android&logoColor=white)](https://www.android.com)
+[![API](https://img.shields.io/badge/API-24%2B-brightgreen.svg)](#)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.3.21-7F52FF.svg?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![C++](https://img.shields.io/badge/C%2B%2B-20-00599C.svg?logo=c%2B%2B&logoColor=white)](#)
+[![Read in Russian](https://img.shields.io/badge/Language-Русский-d9534f.svg)](README.ru.md)
 
 Sonar is a native Android music player focused on local audio playback and a custom audio pipeline.
 
