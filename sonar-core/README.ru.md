@@ -198,6 +198,4 @@ Native dependencies зафиксированы в `.gitmodules` и собира�
 ## Дополнительная документация
 
 - [Архитектура текущего кода](CODE_ARCHITECTURE.md)
-- [Исходная архитектурная спецификация](ARCHITECTURE.md)
-- [Implementation plan](plans/1786351323660-sonar-core-implementation-plan.md)
 - [Third-party notices и provenance](THIRD_PARTY_NOTICES.md)

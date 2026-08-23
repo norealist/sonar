@@ -27,34 +27,43 @@ Sonar is a native Android music player focused on local audio playback and a cus
 
 ## Current Features
 
-- Local library import from a selected directory.
+- Local library import from a selected directory with persistent SAF permissions.
 - Metadata and embedded artwork extraction from audio files.
+- Background playback via foreground `MediaPlaybackService` with wake-lock protection.
+- Media notification with dynamic artwork and transport controls (`Prev / Play-Pause / Next / Close`).
+- Lock screen playback widget and Bluetooth headset / media button hardware control.
 - List and grid library layouts with sorting and search.
 - Queue order based on the currently displayed library order.
 - Queue sheet that opens at the current track position.
-- Previous and next playback controls.
+- Previous and next playback controls with automatic track advancement.
+- Full track playback to the exact final millisecond with ring and hardware buffer draining.
+- Instant pause and resume with zero-latency in-memory PCM preservation.
 - Shuffle order without repeating tracks until the queue cycle is complete.
 - Repeat modes: `OFF`, `ALL`, and `ONE`.
 - Artist Screen with local tracks, collaboration artist matching, Deezer artist statistics, and cached artist artwork.
 - Artist Screen grid and list layouts with responsive portrait and expanded layouts.
-- Dynamic artwork-derived colors and native Compose UI.
-- High-resolution output preference with runtime device format negotiation.
-- About screen with project source link.
+- Dynamic artwork-derived colors and native Jetpack Compose UI.
+- Multilingual interface support (English and Russian).
+- High-resolution output preference with runtime device format negotiation (`PCM_32BIT`, `PCM_24BIT`, `PCM_FLOAT`, `PCM_16BIT`).
+- Battery optimization prompt and settings integration.
+- Crisp vector branding and adaptive launcher icons.
+- About screen with project version and source links.
 
 ## Architecture
 
 ```text
-Android Compose UI
+Android Jetpack Compose UI
     -> PlayerViewModel
+    -> MediaPlaybackService (Foreground Service & MediaSessionCompat)
     -> AppPlayerController
     -> PlayerGateway
-    -> Sonar Core Kotlin API
-    -> JNI bridge
-    -> C++ PlaybackEngine
-    -> Decoder and AudioTrack output
+    -> Sonar Core Kotlin API (SonarPlayer)
+    -> JNI bridge (NativeBridge / openFd)
+    -> C++ PlaybackEngine (SPSC RingBuffer & Decoders)
+    -> AudioTrack output (URGENT_AUDIO)
 ```
 
-The app layer owns library, metadata, queue, navigation, settings, Artist Screen, and Deezer artist data. Sonar Core owns decoding, PCM buffering, output negotiation, and native playback.
+The app layer owns library, metadata, queue, navigation, settings, background foreground service, notification/session management, Artist Screen, and Deezer artist data. Sonar Core owns decoding, PCM buffering, output negotiation, and native playback.
 
 ## Modules
 
@@ -62,24 +71,26 @@ The app layer owns library, metadata, queue, navigation, settings, Artist Screen
 
 The Android application module. It contains:
 
-- Compose screens and reusable UI components;
+- Compose screens, sheets, and reusable UI components;
+- `MediaPlaybackService` foreground service and `MediaSessionCompat` lifecycle;
 - library and metadata repositories;
-- playback controller and gateway;
-- queue, shuffle, repeat, and settings state;
+- playback controller, gateway, and `PlayerControllerHolder`;
+- queue, shuffle, repeat, sleep timer, and settings state;
 - Deezer artist API/cache integration;
-- runtime assets in `src/main/assets`;
+- English and Russian string resources and localized typography;
+- vector drawables and runtime assets in `src/main/assets`;
 - Android font resources in `src/main/res/font`.
 
 ### `sonar-core`
 
 The Android library and native audio engine. It contains:
 
-- Kotlin player API;
-- JNI bridge;
-- C++ playback engine;
+- Kotlin player API (`SonarPlayer`, `AudioTrackWrapper`, `OutputConfigNegotiator`);
+- JNI bridge (`NativeBridge` and direct descriptor streaming);
+- C++ playback engine and lock-free SPSC ring buffer;
 - WAV, MP3, FLAC, Vorbis, and Opus decoder integrations;
-- AudioTrack output and output-format negotiation;
-- Kotlin, instrumented, and native smoke-test projects.
+- AudioTrack output and runtime output-format fallback;
+- Kotlin and native smoke-test suites.
 
 ## Deezer Integration
 
@@ -152,10 +163,9 @@ for the Deezer trademark and branding notice.
 
 ## Current Limitations
 
-- A dedicated `MediaPlaybackService` and MediaSession are not implemented yet.
-- Background playback lifecycle and media notification controls are still pending.
-- Deezer integration currently provides artist metadata and artwork only.
-- Actual output format depends on source bit depth and device AudioTrack support.
+- Remote audio streaming and cloud playlist sync are outside the current scope (local audio player).
+- Deezer integration provides artist metadata, statistics, and artwork only; remote Deezer track playback is not implemented.
+- Actual hardware bit depth and sample rate delivery depend on device AudioTrack HAL and external DSP/mixer routing.
 
 ## Branches
 

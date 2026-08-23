@@ -198,6 +198,4 @@ All native dependencies are statically linked into `libsonar_core.so`. Encoder t
 ## Further Documentation
 
 - [Current code architecture](CODE_ARCHITECTURE.md)
-- [Original architecture specification](ARCHITECTURE.md)
-- [Implementation plan](plans/1786351323660-sonar-core-implementation-plan.md)
 - [Third-party notices and provenance](THIRD_PARTY_NOTICES.md)
