@@ -76,13 +76,17 @@ class AppPlayerController(
     }
 
     fun setQueue(tracks: List<Track>, selectedId: String? = state.value.selectedTrack?.id) {
-        val index = tracks.indexOfFirst { it.id == selectedId }
+        val targetId = state.value.selectedTrack?.id ?: selectedId
+        val index = if (targetId != null) tracks.indexOfFirst { it.id == targetId } else -1
+        val resolvedTrack = if (index >= 0) tracks[index] else state.value.selectedTrack ?: tracks.firstOrNull()
+        val finalIndex = if (resolvedTrack != null) tracks.indexOfFirst { it.id == resolvedTrack.id } else -1
+
         mutableState.value = mutableState.value.copy(
             queue = tracks,
-            currentIndex = index,
-            selectedTrack = tracks.getOrNull(index),
+            currentIndex = finalIndex,
+            selectedTrack = resolvedTrack,
         )
-        if (state.value.shuffle) resetShuffleOrder(index) else shuffleOrder = emptyList()
+        if (state.value.shuffle) resetShuffleOrder(finalIndex) else shuffleOrder = emptyList()
     }
 
     fun selectTrack(track: Track, autoplay: Boolean = true) {

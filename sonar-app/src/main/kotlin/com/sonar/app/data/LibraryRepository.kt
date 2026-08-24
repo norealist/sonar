@@ -42,7 +42,17 @@ class InMemoryLibraryRepository(
     }
 }
 
-class PersistentLibraryRepository(context: Context) : LibraryRepository {
+class PersistentLibraryRepository private constructor(context: Context) : LibraryRepository {
+    companion object {
+        @Volatile
+        private var instance: PersistentLibraryRepository? = null
+
+        fun getInstance(context: Context): PersistentLibraryRepository =
+            instance ?: synchronized(this) {
+                instance ?: PersistentLibraryRepository(context.applicationContext).also { instance = it }
+            }
+    }
+
     private val preferences = context.applicationContext.getSharedPreferences("library", Context.MODE_PRIVATE)
     private val delegate = InMemoryLibraryRepository(load())
 

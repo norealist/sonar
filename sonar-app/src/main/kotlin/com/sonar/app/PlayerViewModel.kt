@@ -30,8 +30,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
-    val library: LibraryRepository = PersistentLibraryRepository(application)
-    val settings: SettingsRepository = PersistentSettingsRepository(application)
+    val library: LibraryRepository = PersistentLibraryRepository.getInstance(application)
+    val settings: SettingsRepository = PersistentSettingsRepository.getInstance(application)
     private val metadata = MediaMetadataRepository(application)
     private val deezerArtists = DeezerArtistRepository(application)
     val controller = PlayerControllerHolder.getOrCreate(application, settings)
@@ -55,9 +55,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch {
             library.snapshot.collectLatest { snapshot ->
-                controller.setQueue(snapshot.tracks, settings.current.selectedTrackId)
+                val activeTrackId = controller.state.value.selectedTrack?.id ?: settings.current.selectedTrackId
+                controller.setQueue(snapshot.tracks, activeTrackId)
                 controller.setFavorite(controller.state.value.selectedTrack?.let { it.id in snapshot.favoriteTrackIds } ?: false)
-                settings.current.selectedTrackId?.let { selectedId ->
+                val targetId = controller.state.value.selectedTrack?.id ?: activeTrackId
+                targetId?.let { selectedId ->
                     snapshot.tracks.firstOrNull { it.id == selectedId }?.let { mutableLastSelectedTrack.value = it }
                 }
             }

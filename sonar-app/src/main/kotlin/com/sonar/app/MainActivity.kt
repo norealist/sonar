@@ -20,14 +20,36 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonar.app.ui.SonarApp
 import com.sonar.app.ui.SonarTheme
 
+import android.content.Context
+import android.content.Intent
+
 class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<PlayerViewModel>()
+
+    override fun attachBaseContext(newBase: Context) {
+        val settings = com.sonar.app.data.PersistentSettingsRepository.getInstance(newBase)
+        val wrapped = LocaleHelper.wrap(newBase, settings.current.language)
+        super.attachBaseContext(wrapped)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LocaleHelper.applyLanguage(viewModel.settings.current.language)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
+        handleNotificationIntent(intent)
         setContent { SonarContent(viewModel) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("EXTRA_OPEN_PLAYER", false) == true) {
+            viewModel.openPlayer()
+        }
     }
 }
 

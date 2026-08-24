@@ -11,7 +11,17 @@ interface SettingsRepository {
     fun update(transform: (AppSettings) -> AppSettings)
 }
 
-class PersistentSettingsRepository(context: Context) : SettingsRepository {
+class PersistentSettingsRepository private constructor(context: Context) : SettingsRepository {
+    companion object {
+        @Volatile
+        private var instance: PersistentSettingsRepository? = null
+
+        fun getInstance(context: Context): PersistentSettingsRepository =
+            instance ?: synchronized(this) {
+                instance ?: PersistentSettingsRepository(context.applicationContext).also { instance = it }
+            }
+    }
+
     private val preferences = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val mutable = MutableStateFlow(load())
     override val settings: StateFlow<AppSettings> = mutable.asStateFlow()
@@ -19,8 +29,11 @@ class PersistentSettingsRepository(context: Context) : SettingsRepository {
         get() = mutable.value
 
     override fun update(transform: (AppSettings) -> AppSettings) {
-        val next = transform(mutable.value)
-        mutable.value = next
+        val next = synchronized(this) {
+            val updated = transform(mutable.value)
+            mutable.value = updated
+            updated
+        }
         preferences.edit()
             .putBoolean("highResolutionOutput", next.highResolutionOutput)
             .putBoolean("resumeAfterFocusLoss", next.resumeAfterFocusLoss)

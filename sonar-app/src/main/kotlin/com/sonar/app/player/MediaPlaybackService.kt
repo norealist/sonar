@@ -355,6 +355,7 @@ class MediaPlaybackService : Service() {
             0,
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("EXTRA_OPEN_PLAYER", true)
             },
             pendingIntentFlags()
         )
