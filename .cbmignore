@@ -1,0 +1,3 @@
+/sonar-core/src/main/cpp/third_party/
+/.cxx/
+**/build/
