@@ -274,6 +274,14 @@ class AppPlayerController(
         }
         val played = withContext(Dispatchers.IO) { gateway.play() }
         publishResult(played)
+        if (played.isOk) {
+            withContext(Dispatchers.Main.immediate) {
+                mutableState.value = state.value.copy(
+                    positionMs = 0L,
+                    coreState = PlayerState.PLAYING,
+                )
+            }
+        }
         return played
     }
 
@@ -281,10 +289,7 @@ class AppPlayerController(
         val current = state.value
         if (current.queue.isEmpty()) return
         if (automatic && current.repeatMode == RepeatMode.ONE) {
-            withContext(Dispatchers.IO) {
-                gateway.seekTo(0L)
-                gateway.play()
-            }
+            openSelected(autoplay = true)
             return
         }
         val resolved = if (current.shuffle && current.queue.size > 1) {

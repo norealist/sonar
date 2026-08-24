@@ -60,6 +60,9 @@ class MediaPlaybackService : Service() {
     private var lastTrackId: String? = null
     private var lastIsPlaying: Boolean? = null
     private var lastCoreState: PlayerState? = null
+    private var lastPositionMs: Long = -1L
+    private var lastRepeatMode: com.sonar.app.data.RepeatMode? = null
+    private var lastShuffle: Boolean? = null
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -211,6 +214,28 @@ class MediaPlaybackService : Service() {
                     PlayerControllerHolder.controller?.seekTo(pos)
                 }
 
+                override fun onSetRepeatMode(repeatMode: Int) {
+                    PlayerControllerHolder.controller?.let {
+                        val target = when (repeatMode) {
+                            PlaybackStateCompat.REPEAT_MODE_ALL -> com.sonar.app.data.RepeatMode.ALL
+                            PlaybackStateCompat.REPEAT_MODE_ONE -> com.sonar.app.data.RepeatMode.ONE
+                            else -> com.sonar.app.data.RepeatMode.OFF
+                        }
+                        if (it.state.value.repeatMode != target) {
+                            it.cycleRepeat()
+                        }
+                    }
+                }
+
+                override fun onSetShuffleMode(shuffleMode: Int) {
+                    PlayerControllerHolder.controller?.let {
+                        val target = shuffleMode == PlaybackStateCompat.SHUFFLE_MODE_ALL || shuffleMode == PlaybackStateCompat.SHUFFLE_MODE_GROUP
+                        if (it.state.value.shuffle != target) {
+                            it.toggleShuffle()
+                        }
+                    }
+                }
+
                 override fun onStop() {
                     PlayerControllerHolder.controller?.stop()
                     abandonAudioFocus()
@@ -242,6 +267,9 @@ class MediaPlaybackService : Service() {
 
         val trackChanged = currentTrack?.id != lastTrackId
         val playStateChanged = isPlaying != lastIsPlaying || coreState != lastCoreState
+        val repeatChanged = state.repeatMode != lastRepeatMode
+        val shuffleChanged = state.shuffle != lastShuffle
+        val positionDiscontinuity = Math.abs(state.positionMs - lastPositionMs) > 2500L
 
         // Manage WakeLock to prevent CPU sleeping during background playback
         if (isPlaying) {
@@ -251,26 +279,32 @@ class MediaPlaybackService : Service() {
             releaseWakeLock()
         }
 
-        if (trackChanged || playStateChanged) {
+        if (trackChanged || playStateChanged || repeatChanged || shuffleChanged || (isPlaying && positionDiscontinuity)) {
             lastTrackId = currentTrack?.id
             lastIsPlaying = isPlaying
             lastCoreState = coreState
+            lastPositionMs = state.positionMs
+            lastRepeatMode = state.repeatMode
+            lastShuffle = state.shuffle
 
             updateMediaSessionState(state)
 
-            if (currentTrack != null) {
-                serviceScope.launch(Dispatchers.IO) {
-                    val cachedArt = artworkCache.get(currentTrack.id) ?: loadArtwork(currentTrack)?.also {
-                        artworkCache.put(currentTrack.id, it)
+            if (trackChanged || playStateChanged) {
+                if (currentTrack != null) {
+                    serviceScope.launch(Dispatchers.IO) {
+                        val cachedArt = artworkCache.get(currentTrack.id) ?: loadArtwork(currentTrack)?.also {
+                            artworkCache.put(currentTrack.id, it)
+                        }
+                        withContext(Dispatchers.Main.immediate) {
+                            updateMediaSessionMetadata(currentTrack, cachedArt)
+                            updateNotificationUi(currentTrack, isPlaying, cachedArt)
+                            updateMediaSessionState(state)
+                        }
                     }
-                    withContext(Dispatchers.Main.immediate) {
-                        updateMediaSessionMetadata(currentTrack, cachedArt)
-                        updateNotificationUi(currentTrack, isPlaying, cachedArt)
-                    }
+                } else {
+                    updateMediaSessionMetadata(null, null)
+                    updateNotificationUi(null, isPlaying, null)
                 }
-            } else {
-                updateMediaSessionMetadata(null, null)
-                updateNotificationUi(null, isPlaying, null)
             }
         }
     }
@@ -293,7 +327,19 @@ class MediaPlaybackService : Service() {
                 PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                 PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
                 PlaybackStateCompat.ACTION_SEEK_TO or
+                PlaybackStateCompat.ACTION_SET_REPEAT_MODE or
+                PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or
                 PlaybackStateCompat.ACTION_STOP
+
+        val repeatCompat = when (state.repeatMode) {
+            com.sonar.app.data.RepeatMode.OFF -> PlaybackStateCompat.REPEAT_MODE_NONE
+            com.sonar.app.data.RepeatMode.ALL -> PlaybackStateCompat.REPEAT_MODE_ALL
+            com.sonar.app.data.RepeatMode.ONE -> PlaybackStateCompat.REPEAT_MODE_ONE
+        }
+        mediaSession.setRepeatMode(repeatCompat)
+        mediaSession.setShuffleMode(
+            if (state.shuffle) PlaybackStateCompat.SHUFFLE_MODE_ALL else PlaybackStateCompat.SHUFFLE_MODE_NONE
+        )
 
         mediaSession.setPlaybackState(
             PlaybackStateCompat.Builder()
