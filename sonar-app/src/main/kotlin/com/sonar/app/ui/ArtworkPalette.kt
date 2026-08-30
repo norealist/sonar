@@ -49,12 +49,11 @@ data class LoadedArtwork(
     val paletteReady: Boolean = false,
 )
 
-data class ColorCluster(
+data class SampledColor(
     val h: Float,
     val s: Float,
     val l: Float,
-    val count: Int,
-    val areaRatio: Float,
+    val score: Float,
 )
 
 object SonarPaletteCache {
@@ -159,78 +158,89 @@ fun extractArtworkPalette(bitmap: Bitmap): SonarThemePalette {
 }
 
 fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
-    // STAGE 2: 15-bit RGB555 Quantization & Population Bucketing
-    val counts = IntArray(32768)
-    val rSums = LongArray(32768)
-    val gSums = LongArray(32768)
-    val bSums = LongArray(32768)
+    if (pixels.isEmpty()) return neutralMonochromeTheme()
 
-    for (pixel in pixels) {
+    // Sample pixels across canvas
+    // Sampling with step 4 matches original concept (i += 16 in RGBA byte array = every 4th pixel)
+    val sampledPixels = ArrayList<SampledColor>(pixels.size / 4 + 1)
+    for (i in pixels.indices step 4) {
+        val pixel = pixels[i]
         val r = (pixel shr 16) and 0xFF
         val g = (pixel shr 8) and 0xFF
         val b = pixel and 0xFF
-        val key = ((r shr 3) shl 10) or ((g shr 3) shl 5) or (b shr 3)
-        counts[key]++
-        rSums[key] += r.toLong()
-        gSums[key] += g.toLong()
-        bSums[key] += b.toLong()
-    }
+        val hsl = sonarRgbToHsl(r, g, b)
+        val h = hsl[0]
+        val s = hsl[1]
+        val l = hsl[2]
 
-    // STAGE 3: Noise Filtering & HSL Transform (Threshold: >= 3% Area Ratio)
-    val totalPixels = pixels.size.toFloat()
-    val minCount = (totalPixels * 0.03f).roundToInt().coerceAtLeast(1)
-
-    val clusters = mutableListOf<ColorCluster>()
-    for (key in 0 until 32768) {
-        val count = counts[key]
-        if (count >= minCount) {
-            val r = (rSums[key] / count).toInt()
-            val g = (gSums[key] / count).toInt()
-            val b = (bSums[key] / count).toInt()
-            val hsl = sonarRgbToHsl(r, g, b)
-            clusters.add(ColorCluster(hsl[0], hsl[1], hsl[2], count, count / totalPixels))
+        // Reject dark shadows (L < 0.12), white specular highlights (L > 0.88), and gray noise (S <= 0.15)
+        if (l in 0.12f..0.88f && s > 0.15f) {
+            val score = s * 1.5f + (1.0f - abs(l - 0.5f))
+            sampledPixels.add(SampledColor(h, s, l, score))
         }
     }
 
-    // Fallback if image was extremely noisy and all buckets fell below 3%
-    if (clusters.isEmpty()) {
-        val topKeys = (0 until 32768).filter { counts[it] > 0 }.sortedByDescending { counts[it] }.take(3)
-        for (key in topKeys) {
-            val count = counts[key]
-            val r = (rSums[key] / count).toInt()
-            val g = (gSums[key] / count).toInt()
-            val b = (bSums[key] / count).toInt()
+    // Secondary fallback pass for moody/muted albums (e.g. pastel/slate/earthy covers with S in 0.08..0.15)
+    if (sampledPixels.isEmpty()) {
+        for (i in pixels.indices step 4) {
+            val pixel = pixels[i]
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
             val hsl = sonarRgbToHsl(r, g, b)
-            clusters.add(ColorCluster(hsl[0], hsl[1], hsl[2], count, count / totalPixels))
+            val h = hsl[0]
+            val s = hsl[1]
+            val l = hsl[2]
+
+            if (l in 0.10f..0.90f && s > 0.08f) {
+                val score = s * 1.5f + (1.0f - abs(l - 0.5f))
+                sampledPixels.add(SampledColor(h, s, l, score))
+            }
         }
     }
 
-    if (clusters.isEmpty()) return neutralMonochromeTheme()
-
-    // STAGE 4: Semantic Cluster Classification & Energy Ranking
-
-    // 1. Shadow & Highlight Filtering:
-    // Pixels with L < 0.12 (pitch black/deep shadows) and L > 0.88 (white specular highlights)
-    // or S <= 0.15 (monochrome noise) must NOT dictate the base chromatic Hue of the theme.
-    val chromaticCandidates = clusters.filter { it.l in 0.12f..0.88f && it.s > 0.15f }
-    if (chromaticCandidates.isEmpty()) {
+    if (sampledPixels.isEmpty()) {
         return neutralMonochromeTheme()
     }
 
-    // 2. Chroma-Weighted Population Ranking:
-    // Score = Area_Ratio * (Saturation ^ 1.3) * (1.0 - |Lightness - 0.5|)
-    fun computeChromaScore(c: ColorCluster): Float {
-        val satFactor = c.s.toDouble().pow(1.3).toFloat()
-        val lightBalance = 1.0f - abs(c.l - 0.5f)
-        return c.areaRatio * satFactor * lightBalance
+    // Cluster into 24 Hue Bins (each 15 degrees)
+    // This accumulates scores across gradients and broad color regions,
+    // ensuring vibrant art areas win over tiny single-pixel anomalies
+    class HueBucket {
+        var count = 0
+        var totalScore = 0f
+        var bestColor: SampledColor? = null
     }
 
-    // Primary: Cluster with highest Chroma Score
-    val primary = chromaticCandidates.maxByOrNull { computeChromaScore(it) } ?: chromaticCandidates.first()
+    val buckets = Array(24) { HueBucket() }
+    for (color in sampledPixels) {
+        val bin = (((color.h % 360f) / 15f).toInt()).coerceIn(0, 23)
+        val bucket = buckets[bin]
+        bucket.count++
+        bucket.totalScore += color.score
+        if (bucket.bestColor == null || color.score > bucket.bestColor!!.score) {
+            bucket.bestColor = color
+        }
+    }
 
-    // Secondary: Cluster with circular Hue diff >= 54° (or middle candidate)
-    val secondary = chromaticCandidates.firstOrNull { circularHueDistance(it.h, primary.h) >= 54f }
-        ?: chromaticCandidates[chromaticCandidates.size / 2]
+    val activeBuckets = buckets.filter { it.count > 0 }
+    if (activeBuckets.isEmpty()) {
+        return neutralMonochromeTheme()
+    }
+
+    // Primary: Winning bucket with highest accumulated chromatic score
+    val winningBucket = activeBuckets.maxByOrNull { it.totalScore } ?: activeBuckets.first()
+    val primary = winningBucket.bestColor ?: sampledPixels.first()
+
+    // Secondary: Highest scoring bucket with circular hue distance >= 54°
+    val secondaryCandidate = activeBuckets
+        .filter { it != winningBucket && it.bestColor != null && circularHueDistance(it.bestColor!!.h, primary.h) >= 54f }
+        .maxByOrNull { it.totalScore }
+        ?.bestColor
+
+    val secondary = secondaryCandidate
+        ?: sampledPixels.sortedByDescending { it.score }.getOrNull(sampledPixels.size / 2)
+        ?: primary.copy(h = (primary.h + 60f) % 360f)
 
     // STAGE 5: Exact Concept Role Calibration
     // darkSurface = hslToHex(primary.hsl.h, Math.min(primary.hsl.s, 0.25), 0.28)

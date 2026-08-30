@@ -284,4 +284,30 @@ class SonarDynamicPaletteTest {
         // Sunset orange (20-45 deg) should win over tiny spark (60 deg) for primary buttonControl
         assertTrue("Primary buttonControl should select sunset orange (~30 deg), was ${btnHsl[0]}", btnHsl[0] in 15f..50f)
     }
+
+    @Test
+    fun testGradientsDoNotFallbackToGray() {
+        val total = 54 * 54
+        val pixels = IntArray(total)
+
+        // Smooth subtle gradient across 2916 pixels - practically no duplicate RGB values!
+        for (i in 0 until total) {
+            val t = i.toFloat() / total.toFloat()
+            val r = (30 + 30 * t).toInt()
+            val g = (80 + 60 * t).toInt()
+            val b = (180 + 60 * t).toInt()
+            pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+
+        val palette = extractPaletteFromPixels(pixels)
+
+        val bgR = (palette.backgroundSurface.red * 255).toInt()
+        val bgG = (palette.backgroundSurface.green * 255).toInt()
+        val bgB = (palette.backgroundSurface.blue * 255).toInt()
+        val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
+
+        // The extracted background must be vibrant blue (~200-230 deg), NOT slate gray fallback (220 deg with sat 0.08)!
+        assertTrue("Extracted hue should be blue (~215 deg), was ${bgHsl[0]}", bgHsl[0] in 190f..235f)
+        assertTrue("Extracted saturation must be >= 0.15, was ${bgHsl[1]}", bgHsl[1] >= 0.15f)
+    }
 }
