@@ -303,32 +303,49 @@ fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
 
     // A. MONOCHROME SAFETY CHECK
     val maxSat = slots.maxOfOrNull { it.s } ?: 0f
-    if (maxSat < 0.12f) {
+    if (maxSat < 0.08f) {
         return neutralMonochromeTheme()
     }
 
+    // Softened cutoff: only drop extreme void black (<= 5%), flash white (>= 95%), or neutral gray (<= 8%)
+    val validCandidates = slots.filter { it.l > 0.05f && it.l < 0.95f && it.s > 0.08f }
+    if (validCandidates.isEmpty()) {
+        return neutralMonochromeTheme()
+    }
+
+    // Lightness factor: smooth penalty for dark (L < 20%) and bright (L > 80%) without dropping them
+    fun lightnessFactor(l: Float): Float = when {
+        l < 0.20f -> (l / 0.20f).coerceIn(0f, 1f)
+        l > 0.80f -> ((1.0f - l) / 0.20f).coerceIn(0f, 1f)
+        else -> 1.0f
+    }
+
+    fun chromaticScore(s: Float, l: Float): Float {
+        return (s * 1.5f + (1f - abs(l - 0.5f))) * lightnessFactor(l)
+    }
+
     // B. DOMINANT 1 (BASE THEME / BACKGROUND)
-    // Filter out extreme values: Exclude slots with L < 0.08 (pure black void) and L > 0.94 (pure flash white)
-    val validDom1Candidates = slots.filter { it.l in 0.08f..0.94f }
-    val dom1 = validDom1Candidates.maxByOrNull { it.population }
+    // Selection: Slot with highest population weighted by lightnessFactor
+    val dom1 = validCandidates.maxByOrNull { it.population * lightnessFactor(it.l) }
         ?: slots.maxByOrNull { it.population }
         ?: slots.first()
 
     // C. VIBRANT ACCENT (FAVORITE / SCRUBBER / ACTIVE TOGGLE)
     // Noise Gate: Population count >= 6 pixels (>= 1.0% of the 576-pixel canvas)
-    // Lightness Gate: L in range [0.20 .. 0.85] (must not be black sludge or washed-out white)
-    // Selection: MAX Saturation (S) among gated candidates
-    val vibrantCandidates = slots.filter { it.population >= 6 && it.l in 0.20f..0.85f }
-    val vibrant = vibrantCandidates.maxByOrNull { it.s } ?: dom1
+    // Selection: MAX chromatic score among gated candidates
+    val vibrantCandidates = validCandidates.filter { it.population >= 6 }
+    val vibrant = vibrantCandidates.maxByOrNull { chromaticScore(it.s, it.l) }
+        ?: validCandidates.maxByOrNull { chromaticScore(it.s, it.l) }
+        ?: dom1
 
     // D. DOMINANT 2 (PREV / NEXT NAVIGATION CONTROLS)
-    // Search condition: Slot with highest population where Hue delta |H - Dom1.H| >= 45°
-    val dom2Candidate = slots
+    // Search condition: Slot with highest population where circular Hue delta >= 45°
+    val dom2Candidate = validCandidates
         .filter { it != dom1 && circularHueDistance(it.h, dom1.h) >= 45f }
-        .maxByOrNull { it.population }
+        .maxByOrNull { it.population * lightnessFactor(it.l) }
 
     val dom2 = dom2Candidate
-        ?: slots.filter { it != dom1 }.maxByOrNull { it.population }
+        ?: validCandidates.filter { it != dom1 }.maxByOrNull { it.population * lightnessFactor(it.l) }
         ?: dom1.copy(h = (dom1.h + 45f) % 360f, s = dom1.s.coerceAtLeast(0.45f))
 
     // 4. SEMANTIC HSL CALIBRATION (THEME SHAPING)

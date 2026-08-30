@@ -276,4 +276,32 @@ class SonarDynamicPaletteTest {
         assertTrue("Extracted hue should be blue (~215 deg), was ${bgHsl[0]}", bgHsl[0] in 190f..235f)
         assertTrue("Extracted saturation must be >= 0.15, was ${bgHsl[1]}", bgHsl[1] >= 0.15f)
     }
+
+    @Test
+    fun testDarkPixelsAreSmoothlyPenalizedNotDropped() {
+        val total = 576
+        val pixels = IntArray(total)
+
+        // 60% dark moody purple (L ~ 0.12 > 0.05, S ~ 0.70, Hue ~ 280 deg) -> RGB(50, 10, 60)
+        // With L=0.12, lightnessFactor = 0.12 / 0.20 = 0.60 (smoothly penalized, NOT dropped!)
+        val darkPurplePixel = (0xFF shl 24) or (50 shl 16) or (10 shl 8) or 60
+        // 40% near-neutral gray (S = 0.04 <= 0.08) -> RGB(80, 80, 85)
+        val grayPixel = (0xFF shl 24) or (80 shl 16) or (80 shl 8) or 85
+
+        val purpleCount = (total * 0.60f).toInt()
+        for (i in 0 until total) {
+            pixels[i] = if (i < purpleCount) darkPurplePixel else grayPixel
+        }
+
+        val palette = extractPaletteFromPixels(pixels)
+
+        val bgR = (palette.backgroundSurface.red * 255).toInt()
+        val bgG = (palette.backgroundSurface.green * 255).toInt()
+        val bgB = (palette.backgroundSurface.blue * 255).toInt()
+        val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
+
+        // Background hue should be purple (~270-290 deg) because dark purple was kept and calibrated to L=0.28!
+        assertTrue("Background hue should be purple (~280 deg), was ${bgHsl[0]}", bgHsl[0] in 260f..300f)
+        assertTrue("Background saturation should be kept (>= 0.10), was ${bgHsl[1]}", bgHsl[1] >= 0.10f)
+    }
 }
