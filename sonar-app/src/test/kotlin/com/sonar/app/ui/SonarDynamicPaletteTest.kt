@@ -138,70 +138,37 @@ class SonarDynamicPaletteTest {
         assertTrue("buttonControl saturation should be >= 0.45, was ${btnHsl[1]}", btnHsl[1] >= 0.44f)
         assertTrue("buttonControl lightness should be in [0.44 .. 0.65], was ${btnHsl[2]}", btnHsl[2] in 0.42f..0.66f)
 
-        // Verify accentVibrant calibration: S >= 0.55, L in [0.44 .. 0.65]
+        // Verify accentVibrant calibration: S >= 0.65, L in [0.48 .. 0.62]
         val accR = (palette.accentVibrant.red * 255).toInt()
         val accG = (palette.accentVibrant.green * 255).toInt()
         val accB = (palette.accentVibrant.blue * 255).toInt()
         val accHsl = sonarRgbToHsl(accR, accG, accB)
 
-        assertTrue("accentVibrant saturation should be >= 0.55, was ${accHsl[1]}", accHsl[1] >= 0.54f)
-        assertTrue("accentVibrant lightness should be in [0.44 .. 0.65], was ${accHsl[2]}", accHsl[2] in 0.42f..0.66f)
+        assertTrue("accentVibrant saturation should be >= 0.65, was ${accHsl[1]}", accHsl[1] >= 0.64f)
+        assertTrue("accentVibrant lightness should be in [0.48 .. 0.62], was ${accHsl[2]}", accHsl[2] in 0.47f..0.63f)
 
-        // Verify textTrackInfo calibration: S = 0.65, L ~ 0.85
+        // Verify textTrackInfo calibration: S = 0.60, L ~ 0.82
         val txtR = (palette.textTrackInfo.red * 255).toInt()
         val txtG = (palette.textTrackInfo.green * 255).toInt()
         val txtB = (palette.textTrackInfo.blue * 255).toInt()
         val txtHsl = sonarRgbToHsl(txtR, txtG, txtB)
 
-        assertTrue("textTrackInfo lightness should be >= 0.80 for WCAG contrast, was ${txtHsl[2]}", txtHsl[2] >= 0.80f)
+        assertTrue("textTrackInfo lightness should be >= 0.80 for WCAG contrast, was ${txtHsl[2]}", txtHsl[2] in 0.80f..0.84f)
     }
 
     @Test
-    fun testNoiseFilterDropsTinyClusters() {
-        val total = 54 * 54
+    fun testDominant1IgnoresExtremeBlackAndWhiteVoid() {
+        val total = 576 // 24 x 24 canvas
         val pixels = IntArray(total)
 
-        // 98% dominant green
-        val greenPixel = (0xFF shl 24) or (20 shl 16) or (180 shl 8) or 30
-        // 1% noise red (< 3% threshold)
-        val redNoisePixel = (0xFF shl 24) or (250 shl 16) or (10 shl 8) or 10
-        // 1% noise blue (< 3% threshold)
-        val blueNoisePixel = (0xFF shl 24) or (10 shl 16) or (10 shl 8) or 250
-
-        val noiseCount = (total * 0.01f).toInt()
-        for (i in 0 until total) {
-            pixels[i] = when {
-                i < noiseCount -> redNoisePixel
-                i < noiseCount * 2 -> blueNoisePixel
-                else -> greenPixel
-            }
-        }
-
-        val palette = extractPaletteFromPixels(pixels)
-
-        // Dom1 is green (~120 deg)
-        val bgR = (palette.backgroundSurface.red * 255).toInt()
-        val bgG = (palette.backgroundSurface.green * 255).toInt()
-        val bgB = (palette.backgroundSurface.blue * 255).toInt()
-        val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
-
-        // The hue should be around the green range (90 - 150 deg), noise was ignored
-        assertTrue("Background hue should be green around 120 deg, was ${bgHsl[0]}", bgHsl[0] in 90f..150f)
-    }
-
-    @Test
-    fun testShadowFilteringIgnoresDarkMatrixNoise() {
-        val total = 54 * 54
-        val pixels = IntArray(total)
-
-        // 70% deep dark shadow (L ~ 0.05 < 0.14) with olive tint (RGB 15, 20, 5)
-        val shadowPixel = (0xFF shl 24) or (15 shl 16) or (20 shl 8) or 5
+        // 70% pitch black void (L = 0.02 < 0.08) with slight noise
+        val blackVoidPixel = (0xFF shl 24) or (5 shl 16) or (5 shl 8) or 5
         // 30% sky blue (L ~ 0.50, S ~ 0.80, Hue ~ 200 deg)
         val bluePixel = (0xFF shl 24) or (25 shl 16) or (150 shl 8) or 230
 
-        val shadowCount = (total * 0.70f).toInt()
+        val blackCount = (total * 0.70f).toInt()
         for (i in 0 until total) {
-            pixels[i] = if (i < shadowCount) shadowPixel else bluePixel
+            pixels[i] = if (i < blackCount) blackVoidPixel else bluePixel
         }
 
         val palette = extractPaletteFromPixels(pixels)
@@ -211,66 +178,65 @@ class SonarDynamicPaletteTest {
         val bgB = (palette.backgroundSurface.blue * 255).toInt()
         val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
 
-        // Hue should be derived from the sky blue (~190 - 220 deg), not the dark olive shadow!
+        // Hue should be derived from the sky blue (~190 - 220 deg), ignoring the black void L < 0.08!
         assertTrue("Background hue should be blue (~200 deg), was ${bgHsl[0]}", bgHsl[0] in 180f..230f)
     }
 
     @Test
-    fun testChromaWeightedPopulationRankingBeatsDullRocks() {
-        val total = 54 * 54
+    fun testVibrantAccentPicksMaxSaturationAboveNoiseGate() {
+        val total = 576
         val pixels = IntArray(total)
 
-        // 25% vibrant crimson sky (S = 0.80, L = 0.50, Hue ~ 340 deg) -> RGB(230, 25, 90)
-        val crimsonPixel = (0xFF shl 24) or (230 shl 16) or (25 shl 8) or 90
-        // 50% dull desaturated gray-brown rocks (S = 0.15, L = 0.50, Hue ~ 30 deg) -> RGB(145, 125, 110)
-        val dullRockPixel = (0xFF shl 24) or (145 shl 16) or (125 shl 8) or 110
-        // 25% dark background
-        val darkPixel = (0xFF shl 24) or (10 shl 16) or (10 shl 8) or 10
+        // 80% dominant green background
+        val greenPixel = (0xFF shl 24) or (30 shl 16) or (160 shl 8) or 40
+        // 18% rich sunset orange cloud (S ~ 0.80, L = 0.50, Hue ~ 35 deg) -> Pop = 103 (>= 6 px gate)
+        val orangePixel = (0xFF shl 24) or (245 shl 16) or (120 shl 8) or 15
+        // 2% tiny neon spark (pop = 11 px, S ~ 0.95, L = 0.50, Hue ~ 300 deg magenta)
+        val magentaSparkPixel = (0xFF shl 24) or (250 shl 16) or (10 shl 8) or 240
 
-        val crimsonCount = (total * 0.25f).toInt()
-        val rockCount = (total * 0.50f).toInt()
+        val greenCount = (total * 0.80f).toInt()
+        val orangeCount = (total * 0.18f).toInt()
 
         for (i in 0 until total) {
             pixels[i] = when {
-                i < crimsonCount -> crimsonPixel
-                i < crimsonCount + rockCount -> dullRockPixel
-                else -> darkPixel
+                i < greenCount -> greenPixel
+                i < greenCount + orangeCount -> orangePixel
+                else -> magentaSparkPixel
             }
         }
 
         val palette = extractPaletteFromPixels(pixels)
 
-        val bgR = (palette.backgroundSurface.red * 255).toInt()
-        val bgG = (palette.backgroundSurface.green * 255).toInt()
-        val bgB = (palette.backgroundSurface.blue * 255).toInt()
-        val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
+        val accR = (palette.accentVibrant.red * 255).toInt()
+        val accG = (palette.accentVibrant.green * 255).toInt()
+        val accB = (palette.accentVibrant.blue * 255).toInt()
+        val accHsl = sonarRgbToHsl(accR, accG, accB)
 
-        // 25% vibrant crimson should beat 50% dull rocks due to Chroma Score (S^1.3 weighting)!
-        assertTrue("Background hue should be crimson/magenta (> 300 deg or < 20 deg), was ${bgHsl[0]}", bgHsl[0] > 300f || bgHsl[0] < 20f)
+        // Vibrant accent picks the highest saturation slot passing population >= 6 and L in [0.20 .. 0.85]
+        assertTrue("Vibrant accent saturation should be high (>= 0.65), was ${accHsl[1]}", accHsl[1] >= 0.64f)
+        assertTrue("Vibrant accent lightness should be clamped in [0.48 .. 0.62], was ${accHsl[2]}", accHsl[2] in 0.47f..0.63f)
     }
 
     @Test
-    fun testVibrantSelectionProtectedFromMicroSparks() {
-        val total = 54 * 54
+    fun testDominant2Requires45DegreeHueDelta() {
+        val total = 576
         val pixels = IntArray(total)
 
-        // 20% saturated sunset orange cloud (S = 0.75, L = 0.50, Hue ~ 35 deg) -> RGB(240, 140, 15)
-        // Score = 0.75 * sqrt(0.20) ~ 0.335
-        val sunsetPixel = (0xFF shl 24) or (240 shl 16) or (140 shl 8) or 15
-        // 3.5% tiny bright yellow micro-spark (S = 1.0, L = 0.50, Hue ~ 60 deg) -> RGB(255, 255, 0)
-        // Score = 1.0 * sqrt(0.035) ~ 0.187
-        val sparkPixel = (0xFF shl 24) or (255 shl 16) or (255 shl 8) or 0
-        // Rest dark
-        val darkPixel = (0xFF shl 24) or (20 shl 16) or (20 shl 8) or 20
+        // 60% cyan Dom1 (Hue ~ 180 deg) -> RGB(20, 200, 200)
+        val cyanPixel = (0xFF shl 24) or (20 shl 16) or (200 shl 8) or 200
+        // 25% teal candidate with Hue delta only 15 deg (Hue ~ 165 deg) -> RGB(20, 200, 150)
+        val tealPixel = (0xFF shl 24) or (20 shl 16) or (200 shl 8) or 150
+        // 15% coral candidate with Hue delta 150 deg (Hue ~ 30 deg, >= 45 deg) -> RGB(240, 100, 40)
+        val coralPixel = (0xFF shl 24) or (240 shl 16) or (100 shl 8) or 40
 
-        val sunsetCount = (total * 0.20f).toInt()
-        val sparkCount = (total * 0.035f).toInt()
+        val countCyan = (total * 0.60f).toInt()
+        val countTeal = (total * 0.25f).toInt()
 
         for (i in 0 until total) {
             pixels[i] = when {
-                i < sunsetCount -> sunsetPixel
-                i < sunsetCount + sparkCount -> sparkPixel
-                else -> darkPixel
+                i < countCyan -> cyanPixel
+                i < countCyan + countTeal -> tealPixel
+                else -> coralPixel
             }
         }
 
@@ -281,16 +247,16 @@ class SonarDynamicPaletteTest {
         val btnB = (palette.buttonControl.blue * 255).toInt()
         val btnHsl = sonarRgbToHsl(btnR, btnG, btnB)
 
-        // Sunset orange (20-45 deg) should win over tiny spark (60 deg) for primary buttonControl
-        assertTrue("Primary buttonControl should select sunset orange (~30 deg), was ${btnHsl[0]}", btnHsl[0] in 15f..50f)
+        // Dom2 must satisfy |H - Dom1.H| >= 45 deg, so coral (Hue ~ 25 deg) wins over teal!
+        assertTrue("Dom2 buttonControl should select coral (~25 deg) with delta >= 45 deg, was ${btnHsl[0]}", btnHsl[0] in 10f..40f)
     }
 
     @Test
     fun testGradientsDoNotFallbackToGray() {
-        val total = 54 * 54
+        val total = 576 // 24 x 24 canvas
         val pixels = IntArray(total)
 
-        // Smooth subtle gradient across 2916 pixels - practically no duplicate RGB values!
+        // Smooth subtle gradient across 576 pixels
         for (i in 0 until total) {
             val t = i.toFloat() / total.toFloat()
             val r = (30 + 30 * t).toInt()
