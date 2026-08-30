@@ -22,20 +22,20 @@ kilo-buildArtistScreen.cmd
 # Planning and preview-only design artifacts
 plan/
 sonar-example/
-ui/.agents/
-ui/.antigravitycli/
-ui/concept_makets/
-ui/playlist/
-ui/deezer-api-examples/
-ui/scan_music.py
-ui/start-server.cmd
+/ui/.agents/
+/ui/.antigravitycli/
+/ui/concept_makets/
+/ui/playlist/
+/ui/deezer-api-examples/
+/ui/scan_music.py
+/ui/start-server.cmd
 sonar-core/test_audio_files/
 
 # Web demo audio is not bundled or used as native persisted library data
-ui/music/
+/ui/music/
 
 # Web prototype is kept locally for design reference, not in the Android repository
-ui/
+/ui/
 
 # Operating system files
 .DS_Store
