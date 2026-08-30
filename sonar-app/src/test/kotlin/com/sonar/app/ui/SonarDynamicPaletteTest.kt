@@ -1,4 +1,4 @@
-﻿package com.sonar.app.ui
+package com.sonar.app.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -187,5 +187,101 @@ class SonarDynamicPaletteTest {
 
         // The hue should be around the green range (90 - 150 deg), noise was ignored
         assertTrue("Background hue should be green around 120 deg, was ${bgHsl[0]}", bgHsl[0] in 90f..150f)
+    }
+
+    @Test
+    fun testShadowFilteringIgnoresDarkMatrixNoise() {
+        val total = 54 * 54
+        val pixels = IntArray(total)
+
+        // 70% deep dark shadow (L ~ 0.05 < 0.14) with olive tint (RGB 15, 20, 5)
+        val shadowPixel = (0xFF shl 24) or (15 shl 16) or (20 shl 8) or 5
+        // 30% sky blue (L ~ 0.50, S ~ 0.80, Hue ~ 200 deg)
+        val bluePixel = (0xFF shl 24) or (25 shl 16) or (150 shl 8) or 230
+
+        val shadowCount = (total * 0.70f).toInt()
+        for (i in 0 until total) {
+            pixels[i] = if (i < shadowCount) shadowPixel else bluePixel
+        }
+
+        val palette = extractPaletteFromPixels(pixels)
+
+        val bgR = (palette.backgroundSurface.red * 255).toInt()
+        val bgG = (palette.backgroundSurface.green * 255).toInt()
+        val bgB = (palette.backgroundSurface.blue * 255).toInt()
+        val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
+
+        // Hue should be derived from the sky blue (~190 - 220 deg), not the dark olive shadow!
+        assertTrue("Background hue should be blue (~200 deg), was ${bgHsl[0]}", bgHsl[0] in 180f..230f)
+    }
+
+    @Test
+    fun testChromaWeightedPopulationRankingBeatsDullRocks() {
+        val total = 54 * 54
+        val pixels = IntArray(total)
+
+        // 25% vibrant crimson sky (S = 0.80, L = 0.50, Hue ~ 340 deg) -> RGB(230, 25, 90)
+        val crimsonPixel = (0xFF shl 24) or (230 shl 16) or (25 shl 8) or 90
+        // 50% dull desaturated gray-brown rocks (S = 0.15, L = 0.50, Hue ~ 30 deg) -> RGB(145, 125, 110)
+        val dullRockPixel = (0xFF shl 24) or (145 shl 16) or (125 shl 8) or 110
+        // 25% dark background
+        val darkPixel = (0xFF shl 24) or (10 shl 16) or (10 shl 8) or 10
+
+        val crimsonCount = (total * 0.25f).toInt()
+        val rockCount = (total * 0.50f).toInt()
+
+        for (i in 0 until total) {
+            pixels[i] = when {
+                i < crimsonCount -> crimsonPixel
+                i < crimsonCount + rockCount -> dullRockPixel
+                else -> darkPixel
+            }
+        }
+
+        val palette = extractPaletteFromPixels(pixels)
+
+        val bgR = (palette.backgroundSurface.red * 255).toInt()
+        val bgG = (palette.backgroundSurface.green * 255).toInt()
+        val bgB = (palette.backgroundSurface.blue * 255).toInt()
+        val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
+
+        // 25% vibrant crimson should beat 50% dull rocks due to Chroma Score (S^1.3 weighting)!
+        assertTrue("Background hue should be crimson/magenta (> 300 deg or < 20 deg), was ${bgHsl[0]}", bgHsl[0] > 300f || bgHsl[0] < 20f)
+    }
+
+    @Test
+    fun testVibrantSelectionProtectedFromMicroSparks() {
+        val total = 54 * 54
+        val pixels = IntArray(total)
+
+        // 20% saturated sunset orange cloud (S = 0.75, L = 0.50, Hue ~ 35 deg) -> RGB(240, 140, 15)
+        // Score = 0.75 * sqrt(0.20) ~ 0.335
+        val sunsetPixel = (0xFF shl 24) or (240 shl 16) or (140 shl 8) or 15
+        // 3.5% tiny bright yellow micro-spark (S = 1.0, L = 0.50, Hue ~ 60 deg) -> RGB(255, 255, 0)
+        // Score = 1.0 * sqrt(0.035) ~ 0.187
+        val sparkPixel = (0xFF shl 24) or (255 shl 16) or (255 shl 8) or 0
+        // Rest dark
+        val darkPixel = (0xFF shl 24) or (20 shl 16) or (20 shl 8) or 20
+
+        val sunsetCount = (total * 0.20f).toInt()
+        val sparkCount = (total * 0.035f).toInt()
+
+        for (i in 0 until total) {
+            pixels[i] = when {
+                i < sunsetCount -> sunsetPixel
+                i < sunsetCount + sparkCount -> sparkPixel
+                else -> darkPixel
+            }
+        }
+
+        val palette = extractPaletteFromPixels(pixels)
+
+        val accR = (palette.accentVibrant.red * 255).toInt()
+        val accG = (palette.accentVibrant.green * 255).toInt()
+        val accB = (palette.accentVibrant.blue * 255).toInt()
+        val accHsl = sonarRgbToHsl(accR, accG, accB)
+
+        // Sunset orange (20-45 deg) should win over tiny spark (60 deg)
+        assertTrue("Vibrant accent should select sunset orange (~30 deg), was ${accHsl[0]}", accHsl[0] in 15f..50f)
     }
 }

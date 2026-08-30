@@ -18,7 +18,9 @@ import com.sonar.app.data.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 data class SonarThemePalette(
     val backgroundSurface: Color = Color(0xFF131518),
@@ -205,25 +207,41 @@ fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
 
     if (clusters.isEmpty()) return neutralMonochromeTheme()
 
-    // STAGE 4: Semantic Cluster Classification
-    val maxSaturation = clusters.maxOf { it.s }
-    // Monochromatic check: if max saturation < 0.12, use neutral slate monochrome theme
-    if (maxSaturation < 0.12f) {
+    // STAGE 4: Semantic Cluster Classification & Energy Ranking
+
+    // 1. Shadow & Highlight Filtering:
+    // Pixels with L < 0.14 (night shadows/pitch black) and L > 0.93 (white specular highlights)
+    // or S < 0.12 (monochrome noise) must NOT dictate the base chromatic Hue of the theme.
+    val chromaticCandidates = clusters.filter { it.l in 0.14f..0.93f && it.s >= 0.12f }
+    if (chromaticCandidates.isEmpty()) {
         return neutralMonochromeTheme()
     }
 
-    // Dom1: Cluster with highest population count (Area Rank #1)
-    val dom1 = clusters.maxByOrNull { it.count } ?: clusters.first()
+    // 2. Chroma-Weighted Population Ranking:
+    // Score = (Cluster_Area_Ratio) * (Saturation ^ 1.3) * (1.0 - |Lightness - 0.5|)
+    fun computeChromaScore(c: ColorCluster): Float {
+        val satFactor = c.s.toDouble().pow(1.3).toFloat()
+        val lightBalance = 1.0f - abs(c.l - 0.5f)
+        return c.areaRatio * satFactor * lightBalance
+    }
 
-    // Dom2: Cluster with 2nd highest population whose circular Hue diff >= 25°
-    val dom2Candidate = clusters
+    // Dom1: Cluster with highest Chroma Score
+    val dom1 = chromaticCandidates.maxByOrNull { computeChromaScore(it) } ?: chromaticCandidates.first()
+
+    // Dom2: 2nd highest Chroma Score cluster with circular Hue diff >= 25°
+    val dom2Candidate = chromaticCandidates
         .filter { it != dom1 && circularHueDistance(it.h, dom1.h) >= 25f }
-        .maxByOrNull { it.count }
+        .maxByOrNull { computeChromaScore(it) }
 
     val dom2 = dom2Candidate ?: dom1.copy(h = (dom1.h + 30f) % 360f, s = dom1.s.coerceAtLeast(0.50f))
 
-    // Vibrant: Cluster with max saturation among clusters passing the threshold
-    val vibrant = clusters.maxByOrNull { it.s } ?: dom1
+    // 3. Vibrant Selection Protected from Micro-Sparks:
+    // Vibrant_Score = Saturation * sqrt(Cluster_Area_Ratio)
+    fun computeVibrantScore(c: ColorCluster): Float {
+        return c.s * sqrt(c.areaRatio)
+    }
+
+    val vibrant = chromaticCandidates.maxByOrNull { computeVibrantScore(it) } ?: dom1
 
     // STAGE 5: Role-based HSL Calibration (Zero raw RGB pass-through)
     val bgSurface = hslToColor(
