@@ -753,8 +753,8 @@ private fun PlayerScreen(
             onDragEnd = {
                 val threshold = with(density) { 72.dp.toPx() }
                 when {
-                    horizontalOffsetPx > threshold -> onSwipeNext()
-                    horizontalOffsetPx < -threshold -> onSwipePrevious()
+                    horizontalOffsetPx < -threshold -> onSwipeNext()
+                    horizontalOffsetPx > threshold -> onSwipePrevious()
                 }
                 horizontalDragging = false
                 horizontalOffsetPx = 0f
