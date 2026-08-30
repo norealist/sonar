@@ -27,6 +27,7 @@ data class SonarThemePalette(
     val buttonControl: Color = SonarGreen,
     val accentVibrant: Color = SonarGreen,
     val textTrackInfo: Color = Color(0xFFB4EAEE),
+    val buttonSecondary: Color = Color(0xFF2A3430),
     val textPrimary: Color = Color.White,
     val textSecondary: Color = Color.White.copy(alpha = 0.70f),
     val controlPlayPausePill: Color = Color.White,
@@ -140,40 +141,45 @@ fun rememberAssetArtwork(path: String): LoadedArtwork {
 }
 
 /**
- * SONAR 24-INDEX PALETTE ARCHITECTURE (Quantized Grid Pipeline)
+ * SONAR TOP-4 DOMINANT PALETTE ARCHITECTURE (v3.0)
  *
- * 1. Ingestion & Geometric Preparation:
- *    - Memory Guard: Ensure Software Bitmap (ARGB_8888 copy if Hardware/RenderNode).
- *    - Edge Crop: Strip 8% margins from each edge (removes vinyl edges, NCS/Monstercat logos).
- *    - Micro-Downscale: Scale directly to 24 x 24 pixels (Exact 576-pixel grid, no dithering).
+ * 1. Safety & Geometry:
+ *    - Memory Guard: Ensure Software ARGB_8888 Bitmap
+ *    - Perimeter Pruning: Strip 8% margins on all 4 sides (removes vinyl edges, NCS/Monstercat logos)
+ *    - Micro-Scale: Bilinear resize to exact 24 x 24 resolution (576 total pixels)
  *
- * 2. Color Quantization (24-Index CLUT Generation):
- *    - Quantizer: Median Cut (splits widest range box repeatedly until 24 discrete slots).
- *    - Dithering: DISABLED (hard pixel clustering — smooth gradients flatten into solid color zones).
- *    - Output per Slot: (R, G, B), Population [1 .. 576], (H, S, L).
+ * 2. Quantization Engine:
+ *    - 24-Index Selective / Median-Cut (Dither: None, Forced: None)
+ *    - Hard pixel clustering — smooth gradients flatten into solid color zones
  *
- * 3. Semantic Role Extraction:
- *    - A. Monochrome Safety Check: if max(S) < 0.12 -> neutral monochrome theme.
- *    - B. Dominant 1 (Base Theme / Background): exclude L < 0.08 and L > 0.94; max population slot.
- *    - C. Vibrant Accent (Favorite / Scrubber): noise gate pop >= 6, L in [0.20 .. 0.85]; max S slot.
- *    - D. Dominant 2 (Prev / Next Buttons): max pop slot with circular Hue delta >= 45°.
+ * 3. Black-Void Filtering & Histogram Sorting:
+ *    - Discard near-black: L < 0.07 OR (R < 18 AND G < 18 AND B < 18)
+ *    - Sort valid slots strictly by Pixel Population (Area %) descending
  *
- * 4. Semantic HSL Calibration:
- *    - backgroundSurface: Hue = Dom1.H, Saturation = min(Dom1.S, 0.25), Lightness = 0.28 (signature velvet depth)
- *    - surfaceContainer:  Hue = Dom1.H, Saturation = min(Dom1.S, 0.22), Lightness = 0.34
- *    - buttonControl:     Hue = Dom2.H, Saturation = max(Dom2.S, 0.45), Lightness = clamp(Dom2.L, 0.44, 0.65)
- *    - accentVibrant:     Hue = Vibrant.H, Saturation = max(Vibrant.S, 0.65), Lightness = clamp(Vibrant.L, 0.48, 0.62)
- *    - textTrackInfo:     Hue = Vibrant.H, Saturation = 0.60, Lightness = 0.82
+ * 4. Role Assignment (Top-4 Candidates):
+ *    - 1. Background Surface: Top-1 valid color by highest pixel area
+ *    - 2. Like / Favorite: Max Saturation (S) in Top-4 (fallback to Slot #2)
+ *    - 3. Next / Prev Buttons: First remaining Top slot with Hue delta |ΔH| >= 20° from Background
+ *    - 4. Shuffle / Repeat: Next remaining available slot from Top-4 list
+ *
+ * 5. Semantic HSL Calibration:
+ *    - backgroundSurface: Hue = Dom1.H, S = min(Dom1.S, 0.25), L = 0.28 (Velvet)
+ *    - surfaceContainer:  Hue = Dom1.H, S = min(Dom1.S, 0.22), L = 0.34
+ *    - buttonFavorite:    Hue = Accent.H, S = max(Accent.S, 0.60), L = 0.52..0.60
+ *    - buttonNextPrev:    Hue = NextPrev.H, S = max(NextPrev.S, 0.45), L = 0.48 (Contrast lock for dark glyphs)
+ *    - buttonShuffleRepeat: Hue = Shuff.H, S = min(Shuff.S, 0.35), L = 0.35..0.42
+ *    - textTrackCount:    Hue = Accent.H, S = 0.65, L = 0.82 (WCAG 7:1 ratio)
  */
 fun extractArtworkPalette(bitmap: Bitmap): SonarThemePalette {
-    // 1.1 Memory Guard: Ensure Software ARGB_8888 Bitmap
+    // STAGE 1: IMAGE INGESTION & GEOMETRY
+    // 1.1 Bit Depth Guard: Ensure Software ARGB_8888 Bitmap
     val softwareBitmap = if (bitmap.config == Bitmap.Config.HARDWARE) {
         bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: bitmap
     } else {
         bitmap
     }
 
-    // 1.2 Edge Crop: Strip 8% margins from each edge
+    // 1.2 Perimeter Pruning: Strip 8% margins on all 4 sides
     val width = softwareBitmap.width
     val height = softwareBitmap.height
     val cropMarginX = (width * 0.08f).roundToInt().coerceAtMost((width - 1) / 2)
@@ -187,8 +193,8 @@ fun extractArtworkPalette(bitmap: Bitmap): SonarThemePalette {
         softwareBitmap
     }
 
-    // 1.3 Micro-Downscale: Scale directly to 24 x 24 pixels (Exact 576-pixel grid, no dithering)
-    val scaled = Bitmap.createScaledBitmap(cropped, 24, 24, false)
+    // 1.3 Micro-Scale: Bilinear resize to exact 24 x 24 resolution (576 total pixels)
+    val scaled = Bitmap.createScaledBitmap(cropped, 24, 24, true)
     val pixels = IntArray(24 * 24)
     scaled.getPixels(pixels, 0, 24, 0, 0, 24, 24)
 
@@ -295,96 +301,100 @@ fun medianCutQuantize(pixels: IntArray, targetBins: Int = 24): List<QuantizedSlo
 fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
     if (pixels.isEmpty()) return neutralMonochromeTheme()
 
-    // 2. COLOR QUANTIZATION (24-INDEX CLUT GENERATION)
+    // STAGE 2: QUANTIZATION (24-INDEX CLUT)
     val slots = medianCutQuantize(pixels, targetBins = 24)
     if (slots.isEmpty()) return neutralMonochromeTheme()
 
-    // 3. SEMANTIC ROLE EXTRACTION LOGIC
-
-    // A. MONOCHROME SAFETY CHECK
+    // Monochrome check: If artwork is pure grayscale (max S < 0.08), return neutral slate theme
     val maxSat = slots.maxOfOrNull { it.s } ?: 0f
     if (maxSat < 0.08f) {
         return neutralMonochromeTheme()
     }
 
-    // Softened cutoff: only drop extreme void black (<= 5%), flash white (>= 95%), or neutral gray (<= 8%)
-    val validCandidates = slots.filter { it.l > 0.05f && it.l < 0.95f && it.s > 0.08f }
-    if (validCandidates.isEmpty()) {
-        return neutralMonochromeTheme()
+    // STAGE 3: BLACK-VOID FILTERING & HISTOGRAM SORTING
+    // Exclude near-black: L < 0.07 OR (R < 18 AND G < 18 AND B < 18)
+    val validSlots = slots.filter { slot ->
+        slot.l >= 0.07f && !(slot.r < 18 && slot.g < 18 && slot.b < 18)
     }
 
-    // Lightness factor: smooth penalty for dark (L < 20%) and bright (L > 80%) without dropping them
-    fun lightnessFactor(l: Float): Float = when {
-        l < 0.20f -> (l / 0.20f).coerceIn(0f, 1f)
-        l > 0.80f -> ((1.0f - l) / 0.20f).coerceIn(0f, 1f)
-        else -> 1.0f
+    // Output: Ranked list of valid colors sorted strictly by Pixel Population (Area %) descending
+    val ranked = (if (validSlots.isNotEmpty()) validSlots else slots)
+        .sortedByDescending { it.population }
+
+    // STAGE 4: TOP-4 ROLE ASSIGNMENT LOGIC
+    val top4 = ranked.take(4)
+    if (top4.isEmpty()) return neutralMonochromeTheme()
+
+    // 1. Background Surface: Top-1 valid color by highest pixel area
+    val slotBg = top4[0]
+
+    // 2. Like / Favorite: Slot with highest Saturation (S) among Top-4 candidates
+    // (falls back to Slot #2 if all S are equal)
+    val maxS = top4.maxOf { it.s }
+    val minS = top4.minOf { it.s }
+    val slotFav = if (maxS - minS > 0.02f) {
+        top4.maxByOrNull { it.s } ?: top4.getOrElse(1) { slotBg }
+    } else {
+        top4.getOrElse(1) { slotBg }
     }
 
-    fun chromaticScore(s: Float, l: Float): Float {
-        return (s * 1.5f + (1f - abs(l - 0.5f))) * lightnessFactor(l)
-    }
+    // 3. Next / Prev Buttons: First remaining Top slot with Hue delta |ΔH| >= 20° from Background
+    // (prevents single-sky gradient cloning)
+    val slotNextPrev = top4.firstOrNull { it != slotBg && circularHueDistance(it.h, slotBg.h) >= 20f }
+        ?: top4.firstOrNull { it != slotBg }
+        ?: slotBg.copy(h = (slotBg.h + 30f) % 360f, s = slotBg.s.coerceAtLeast(0.45f))
 
-    // B. DOMINANT 1 (BASE THEME / BACKGROUND)
-    // Selection: Slot with highest population weighted by lightnessFactor
-    val dom1 = validCandidates.maxByOrNull { it.population * lightnessFactor(it.l) }
-        ?: slots.maxByOrNull { it.population }
-        ?: slots.first()
+    // 4. Shuffle / Repeat: Next remaining available slot from the Top-4 list
+    val remainingSlots = top4.filter { it != slotBg && it != slotFav && it != slotNextPrev }
+    val slotShuffleRepeat = remainingSlots.firstOrNull()
+        ?: top4.getOrNull(2)
+        ?: top4.getOrNull(1)
+        ?: slotBg
 
-    // C. VIBRANT ACCENT (FAVORITE / SCRUBBER / ACTIVE TOGGLE)
-    // Noise Gate: Population count >= 6 pixels (>= 1.0% of the 576-pixel canvas)
-    // Selection: MAX chromatic score among gated candidates
-    val vibrantCandidates = validCandidates.filter { it.population >= 6 }
-    val vibrant = vibrantCandidates.maxByOrNull { chromaticScore(it.s, it.l) }
-        ?: validCandidates.maxByOrNull { chromaticScore(it.s, it.l) }
-        ?: dom1
-
-    // D. DOMINANT 2 (PREV / NEXT NAVIGATION CONTROLS)
-    // Search condition: Slot with highest population where circular Hue delta >= 45°
-    val dom2Candidate = validCandidates
-        .filter { it != dom1 && circularHueDistance(it.h, dom1.h) >= 45f }
-        .maxByOrNull { it.population * lightnessFactor(it.l) }
-
-    val dom2 = dom2Candidate
-        ?: validCandidates.filter { it != dom1 }.maxByOrNull { it.population * lightnessFactor(it.l) }
-        ?: dom1.copy(h = (dom1.h + 45f) % 360f, s = dom1.s.coerceAtLeast(0.45f))
-
-    // 4. SEMANTIC HSL CALIBRATION (THEME SHAPING)
+    // STAGE 5: SEMANTIC HSL CALIBRATION (CONTRAST GUARANTEE)
     val bgSurface = hslToColor(
-        hue = dom1.h,
-        saturation = dom1.s.coerceAtMost(0.25f),
-        lightness = 0.28f, // Signature velvet depth
+        hue = slotBg.h,
+        saturation = slotBg.s.coerceAtMost(0.25f),
+        lightness = 0.28f, // Velvet
     )
 
     val surfaceContainer = hslToColor(
-        hue = dom1.h,
-        saturation = dom1.s.coerceAtMost(0.22f),
+        hue = slotBg.h,
+        saturation = slotBg.s.coerceAtMost(0.22f),
         lightness = 0.34f,
     )
 
-    val buttonControl = hslToColor(
-        hue = dom2.h,
-        saturation = dom2.s.coerceAtLeast(0.45f),
-        lightness = dom2.l.coerceIn(0.44f, 0.65f), // Guarantees contrast for dark icons
+    val buttonFavorite = hslToColor(
+        hue = slotFav.h,
+        saturation = slotFav.s.coerceAtLeast(0.60f),
+        lightness = slotFav.l.coerceIn(0.52f, 0.60f),
     )
 
-    val accentVibrant = hslToColor(
-        hue = vibrant.h,
-        saturation = vibrant.s.coerceAtLeast(0.65f),
-        lightness = vibrant.l.coerceIn(0.48f, 0.62f),
+    val buttonNextPrev = hslToColor(
+        hue = slotNextPrev.h,
+        saturation = slotNextPrev.s.coerceAtLeast(0.45f),
+        lightness = 0.48f, // Mid-tone brightness locks contrast for dark glyphs
     )
 
-    val textTrackInfo = hslToColor(
-        hue = vibrant.h,
-        saturation = 0.60f,
-        lightness = 0.82f, // Guaranteed 7:1 WCAG
+    val buttonShuffleRepeat = hslToColor(
+        hue = slotShuffleRepeat.h,
+        saturation = slotShuffleRepeat.s.coerceAtMost(0.35f),
+        lightness = slotShuffleRepeat.l.coerceIn(0.35f, 0.42f),
+    )
+
+    val textTrackCount = hslToColor(
+        hue = slotFav.h,
+        saturation = 0.65f,
+        lightness = 0.82f, // WCAG 7:1 ratio
     )
 
     return SonarThemePalette(
         backgroundSurface = bgSurface,
         surfaceContainer = surfaceContainer,
-        buttonControl = buttonControl,
-        accentVibrant = accentVibrant,
-        textTrackInfo = textTrackInfo,
+        buttonControl = buttonNextPrev,
+        accentVibrant = buttonFavorite,
+        textTrackInfo = textTrackCount,
+        buttonSecondary = buttonShuffleRepeat,
         textPrimary = Color.White,
         textSecondary = Color.White.copy(alpha = 0.70f),
         controlPlayPausePill = Color.White,
@@ -396,9 +406,10 @@ fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
 fun neutralMonochromeTheme(): SonarThemePalette = SonarThemePalette(
     backgroundSurface = hslToColor(220f, 0.08f, 0.28f),
     surfaceContainer = hslToColor(220f, 0.08f, 0.34f),
-    buttonControl = hslToColor(220f, 0.10f, 0.55f),
-    accentVibrant = hslToColor(220f, 0.12f, 0.70f),
+    buttonControl = hslToColor(220f, 0.10f, 0.48f),
+    accentVibrant = hslToColor(220f, 0.12f, 0.56f),
     textTrackInfo = hslToColor(220f, 0.05f, 0.82f),
+    buttonSecondary = hslToColor(220f, 0.08f, 0.38f),
     textPrimary = Color.White,
     textSecondary = Color.White.copy(alpha = 0.70f),
     controlPlayPausePill = Color.White,
