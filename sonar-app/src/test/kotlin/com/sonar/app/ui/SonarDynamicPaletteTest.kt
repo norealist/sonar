@@ -111,49 +111,49 @@ class SonarDynamicPaletteTest {
 
         val palette = extractPaletteFromPixels(pixels)
 
-        // Verify backgroundSurface calibration: S <= 0.30, L in [0.10 .. 0.13]
+        // Verify backgroundSurface calibration: exact concept darkSurface: S <= 0.25, L = 0.28
         val bgR = (palette.backgroundSurface.red * 255).toInt()
         val bgG = (palette.backgroundSurface.green * 255).toInt()
         val bgB = (palette.backgroundSurface.blue * 255).toInt()
         val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
 
-        assertTrue("backgroundSurface saturation should be <= 0.30, was ${bgHsl[1]}", bgHsl[1] <= 0.32f)
-        assertTrue("backgroundSurface lightness should be in [0.10 .. 0.13], was ${bgHsl[2]}", bgHsl[2] in 0.09f..0.14f)
+        assertTrue("backgroundSurface saturation should be <= 0.25, was ${bgHsl[1]}", bgHsl[1] <= 0.26f)
+        assertTrue("backgroundSurface lightness should be ~0.28, was ${bgHsl[2]}", bgHsl[2] in 0.26f..0.30f)
 
-        // Verify surfaceContainer calibration: S <= 0.25, L in [0.16 .. 0.19]
+        // Verify surfaceContainer calibration: S <= 0.22, L ~ 0.34
         val contR = (palette.surfaceContainer.red * 255).toInt()
         val contG = (palette.surfaceContainer.green * 255).toInt()
         val contB = (palette.surfaceContainer.blue * 255).toInt()
         val contHsl = sonarRgbToHsl(contR, contG, contB)
 
-        assertTrue("surfaceContainer saturation should be <= 0.25, was ${contHsl[1]}", contHsl[1] <= 0.27f)
-        assertTrue("surfaceContainer lightness should be in [0.16 .. 0.19], was ${contHsl[2]}", contHsl[2] in 0.15f..0.20f)
+        assertTrue("surfaceContainer saturation should be <= 0.22, was ${contHsl[1]}", contHsl[1] <= 0.23f)
+        assertTrue("surfaceContainer lightness should be in [0.32 .. 0.36], was ${contHsl[2]}", contHsl[2] in 0.32f..0.36f)
 
-        // Verify buttonControl calibration: S >= 0.50, L in [0.40 .. 0.50]
+        // Verify buttonControl calibration: S >= 0.45, L in [0.44 .. 0.65]
         val btnR = (palette.buttonControl.red * 255).toInt()
         val btnG = (palette.buttonControl.green * 255).toInt()
         val btnB = (palette.buttonControl.blue * 255).toInt()
         val btnHsl = sonarRgbToHsl(btnR, btnG, btnB)
 
-        assertTrue("buttonControl saturation should be >= 0.50, was ${btnHsl[1]}", btnHsl[1] >= 0.48f)
-        assertTrue("buttonControl lightness should be in [0.40 .. 0.50], was ${btnHsl[2]}", btnHsl[2] in 0.38f..0.52f)
+        assertTrue("buttonControl saturation should be >= 0.45, was ${btnHsl[1]}", btnHsl[1] >= 0.44f)
+        assertTrue("buttonControl lightness should be in [0.44 .. 0.65], was ${btnHsl[2]}", btnHsl[2] in 0.42f..0.66f)
 
-        // Verify accentVibrant calibration: S >= 0.75, L in [0.52 .. 0.58]
+        // Verify accentVibrant calibration: S >= 0.55, L in [0.44 .. 0.65]
         val accR = (palette.accentVibrant.red * 255).toInt()
         val accG = (palette.accentVibrant.green * 255).toInt()
         val accB = (palette.accentVibrant.blue * 255).toInt()
         val accHsl = sonarRgbToHsl(accR, accG, accB)
 
-        assertTrue("accentVibrant saturation should be >= 0.75, was ${accHsl[1]}", accHsl[1] >= 0.73f)
-        assertTrue("accentVibrant lightness should be in [0.52 .. 0.58], was ${accHsl[2]}", accHsl[2] in 0.50f..0.60f)
+        assertTrue("accentVibrant saturation should be >= 0.55, was ${accHsl[1]}", accHsl[1] >= 0.54f)
+        assertTrue("accentVibrant lightness should be in [0.44 .. 0.65], was ${accHsl[2]}", accHsl[2] in 0.42f..0.66f)
 
-        // Verify textTrackInfo calibration: S = 0.70, L in [0.80 .. 0.85]
+        // Verify textTrackInfo calibration: S = 0.65, L ~ 0.85
         val txtR = (palette.textTrackInfo.red * 255).toInt()
         val txtG = (palette.textTrackInfo.green * 255).toInt()
         val txtB = (palette.textTrackInfo.blue * 255).toInt()
         val txtHsl = sonarRgbToHsl(txtR, txtG, txtB)
 
-        assertTrue("textTrackInfo lightness should be >= 0.80 for WCAG contrast, was ${txtHsl[2]}", txtHsl[2] >= 0.78f)
+        assertTrue("textTrackInfo lightness should be >= 0.80 for WCAG contrast, was ${txtHsl[2]}", txtHsl[2] >= 0.80f)
     }
 
     @Test
@@ -276,12 +276,12 @@ class SonarDynamicPaletteTest {
 
         val palette = extractPaletteFromPixels(pixels)
 
-        val accR = (palette.accentVibrant.red * 255).toInt()
-        val accG = (palette.accentVibrant.green * 255).toInt()
-        val accB = (palette.accentVibrant.blue * 255).toInt()
-        val accHsl = sonarRgbToHsl(accR, accG, accB)
+        val btnR = (palette.buttonControl.red * 255).toInt()
+        val btnG = (palette.buttonControl.green * 255).toInt()
+        val btnB = (palette.buttonControl.blue * 255).toInt()
+        val btnHsl = sonarRgbToHsl(btnR, btnG, btnB)
 
-        // Sunset orange (20-45 deg) should win over tiny spark (60 deg)
-        assertTrue("Vibrant accent should select sunset orange (~30 deg), was ${accHsl[0]}", accHsl[0] in 15f..50f)
+        // Sunset orange (20-45 deg) should win over tiny spark (60 deg) for primary buttonControl
+        assertTrue("Primary buttonControl should select sunset orange (~30 deg), was ${btnHsl[0]}", btnHsl[0] in 15f..50f)
     }
 }

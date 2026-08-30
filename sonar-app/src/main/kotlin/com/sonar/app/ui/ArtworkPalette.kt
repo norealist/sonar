@@ -210,68 +210,60 @@ fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
     // STAGE 4: Semantic Cluster Classification & Energy Ranking
 
     // 1. Shadow & Highlight Filtering:
-    // Pixels with L < 0.14 (night shadows/pitch black) and L > 0.93 (white specular highlights)
-    // or S < 0.12 (monochrome noise) must NOT dictate the base chromatic Hue of the theme.
-    val chromaticCandidates = clusters.filter { it.l in 0.14f..0.93f && it.s >= 0.12f }
+    // Pixels with L < 0.12 (pitch black/deep shadows) and L > 0.88 (white specular highlights)
+    // or S <= 0.15 (monochrome noise) must NOT dictate the base chromatic Hue of the theme.
+    val chromaticCandidates = clusters.filter { it.l in 0.12f..0.88f && it.s > 0.15f }
     if (chromaticCandidates.isEmpty()) {
         return neutralMonochromeTheme()
     }
 
     // 2. Chroma-Weighted Population Ranking:
-    // Score = (Cluster_Area_Ratio) * (Saturation ^ 1.3) * (1.0 - |Lightness - 0.5|)
+    // Score = Area_Ratio * (Saturation ^ 1.3) * (1.0 - |Lightness - 0.5|)
     fun computeChromaScore(c: ColorCluster): Float {
         val satFactor = c.s.toDouble().pow(1.3).toFloat()
         val lightBalance = 1.0f - abs(c.l - 0.5f)
         return c.areaRatio * satFactor * lightBalance
     }
 
-    // Dom1: Cluster with highest Chroma Score
-    val dom1 = chromaticCandidates.maxByOrNull { computeChromaScore(it) } ?: chromaticCandidates.first()
+    // Primary: Cluster with highest Chroma Score
+    val primary = chromaticCandidates.maxByOrNull { computeChromaScore(it) } ?: chromaticCandidates.first()
 
-    // Dom2: 2nd highest Chroma Score cluster with circular Hue diff >= 25°
-    val dom2Candidate = chromaticCandidates
-        .filter { it != dom1 && circularHueDistance(it.h, dom1.h) >= 25f }
-        .maxByOrNull { computeChromaScore(it) }
+    // Secondary: Cluster with circular Hue diff >= 54° (or middle candidate)
+    val secondary = chromaticCandidates.firstOrNull { circularHueDistance(it.h, primary.h) >= 54f }
+        ?: chromaticCandidates[chromaticCandidates.size / 2]
 
-    val dom2 = dom2Candidate ?: dom1.copy(h = (dom1.h + 30f) % 360f, s = dom1.s.coerceAtLeast(0.50f))
-
-    // 3. Vibrant Selection Protected from Micro-Sparks:
-    // Vibrant_Score = Saturation * sqrt(Cluster_Area_Ratio)
-    fun computeVibrantScore(c: ColorCluster): Float {
-        return c.s * sqrt(c.areaRatio)
-    }
-
-    val vibrant = chromaticCandidates.maxByOrNull { computeVibrantScore(it) } ?: dom1
-
-    // STAGE 5: Role-based HSL Calibration (Zero raw RGB pass-through)
+    // STAGE 5: Exact Concept Role Calibration
+    // darkSurface = hslToHex(primary.hsl.h, Math.min(primary.hsl.s, 0.25), 0.28)
     val bgSurface = hslToColor(
-        hue = dom1.h,
-        saturation = dom1.s.coerceAtMost(0.30f),
-        lightness = dom1.l.coerceIn(0.10f, 0.13f),
+        hue = primary.h,
+        saturation = primary.s.coerceAtMost(0.25f),
+        lightness = 0.28f,
     )
 
     val surfaceContainer = hslToColor(
-        hue = dom1.h,
-        saturation = dom1.s.coerceAtMost(0.25f),
-        lightness = dom1.l.coerceIn(0.16f, 0.19f),
+        hue = primary.h,
+        saturation = primary.s.coerceAtMost(0.22f),
+        lightness = 0.34f,
     )
 
+    // buttonControl (--m3-expressive-green): primary with guaranteed legibility for dark icon
     val buttonControl = hslToColor(
-        hue = dom2.h,
-        saturation = dom2.s.coerceAtLeast(0.50f),
-        lightness = dom2.l.coerceIn(0.40f, 0.50f),
+        hue = primary.h,
+        saturation = primary.s.coerceAtLeast(0.45f),
+        lightness = primary.l.coerceIn(0.44f, 0.65f),
     )
 
+    // accentVibrant (--m3-expressive-pink): secondary with punchy saturation
     val accentVibrant = hslToColor(
-        hue = vibrant.h,
-        saturation = vibrant.s.coerceAtLeast(0.75f),
-        lightness = vibrant.l.coerceIn(0.52f, 0.58f),
+        hue = secondary.h,
+        saturation = secondary.s.coerceAtLeast(0.55f),
+        lightness = secondary.l.coerceIn(0.44f, 0.65f),
     )
 
     val textTrackInfo = hslToColor(
-        hue = vibrant.h,
-        saturation = 0.70f,
-        lightness = 0.82f, // Guaranteed WCAG >= 7:1 ratio against backgroundSurface
+        hue = primary.h,
+        saturation = 0.65f,
+        lightness = 0.85f, // WCAG high contrast against L=0.28 background
     )
 
     return SonarThemePalette(
@@ -289,11 +281,11 @@ fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
 }
 
 fun neutralMonochromeTheme(): SonarThemePalette = SonarThemePalette(
-    backgroundSurface = hslToColor(220f, 0.08f, 0.11f),
-    surfaceContainer = hslToColor(220f, 0.08f, 0.17f),
-    buttonControl = hslToColor(220f, 0.10f, 0.45f),
-    accentVibrant = hslToColor(220f, 0.12f, 0.75f),
-    textTrackInfo = hslToColor(220f, 0.05f, 0.85f),
+    backgroundSurface = hslToColor(220f, 0.08f, 0.28f),
+    surfaceContainer = hslToColor(220f, 0.08f, 0.34f),
+    buttonControl = hslToColor(220f, 0.10f, 0.55f),
+    accentVibrant = hslToColor(220f, 0.12f, 0.70f),
+    textTrackInfo = hslToColor(220f, 0.05f, 0.88f),
     textPrimary = Color.White,
     textSecondary = Color.White.copy(alpha = 0.70f),
     controlPlayPausePill = Color.White,

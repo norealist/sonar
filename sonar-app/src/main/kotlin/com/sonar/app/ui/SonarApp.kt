@@ -1084,8 +1084,8 @@ private fun ExpressiveControlGrid(
         }
         ExpressiveButton(Color.White, if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(R.string.cd_play_or_pause), Modifier.weight(1f).fillMaxSize().offset(y = playOffset), Color(0xFF111318), onToggle, corner = 38.dp, iconSize = if (wide) 72.dp else 56.dp, blackShadow = playBlackShadow, colorShadow = playColorShadow, borderColor = Color.White.copy(alpha = if (state.isPlaying) .8f else .9f))
         Column(Modifier.width(sideWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ExpressiveButton(buttonControl, Icons.Rounded.SkipNext, stringResource(R.string.cd_next), Modifier.weight(1f), Color.White, onNext, iconSize = 34.dp, pressedColor = buttonControl)
-            ExpressiveButton(buttonControl, Icons.Rounded.SkipPrevious, stringResource(R.string.cd_previous), Modifier.weight(1f), Color.White, onPrevious, iconSize = 34.dp, pressedColor = buttonControl)
+            ExpressiveButton(buttonControl, Icons.Rounded.SkipNext, stringResource(R.string.cd_next), Modifier.weight(1f), Color(0xFF111318), onNext, iconSize = 34.dp, pressedColor = buttonControl)
+            ExpressiveButton(buttonControl, Icons.Rounded.SkipPrevious, stringResource(R.string.cd_previous), Modifier.weight(1f), Color(0xFF111318), onPrevious, iconSize = 34.dp, pressedColor = buttonControl)
         }
     }
 }
