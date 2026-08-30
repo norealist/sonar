@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.sonar.app.HapticHelper
+import com.sonar.app.data.LibrarySortMode
+import com.sonar.app.data.sortedWithMode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -247,11 +249,13 @@ fun SonarApp(
                         tracks = library.tracks,
                         grid = settings.libraryGrid,
                         columns = settings.gridColumns,
+                        sortMode = settings.sortMode,
                         importing = importing,
                         onImport = onPickAudio,
                         onSettings = { viewModel.navigate(AppScreen.SETTINGS) },
                         onToggleGrid = { viewModel.settings.update { it.copy(libraryGrid = !it.libraryGrid) } },
                         onToggleGridColumn = { columns -> viewModel.settings.update { it.copy(gridColumns = columns) } },
+                        onSortMode = viewModel::setSortMode,
                         onTrack = { track, queue -> viewModel.playTrack(track, queue) },
                         onArtist = viewModel::openArtist,
                     )
@@ -434,29 +438,31 @@ private fun MiniPlayer(
 private val AppScreen.route: String
     get() = name.lowercase()
 
-private enum class LibrarySortMode(@get:StringRes val labelRes: Int) {
-    NAME_ASC(R.string.sort_name_asc),
-    NAME_DESC(R.string.sort_name_desc),
-    ARTIST_ASC(R.string.sort_artist_asc),
-    ARTIST_DESC(R.string.sort_artist_desc),
-    CREATED_DESC(R.string.sort_created_desc),
-    CREATED_ASC(R.string.sort_created_asc),
-}
+private val LibrarySortMode.labelRes: Int
+    get() = when (this) {
+        LibrarySortMode.NAME_ASC -> R.string.sort_name_asc
+        LibrarySortMode.NAME_DESC -> R.string.sort_name_desc
+        LibrarySortMode.ARTIST_ASC -> R.string.sort_artist_asc
+        LibrarySortMode.ARTIST_DESC -> R.string.sort_artist_desc
+        LibrarySortMode.CREATED_DESC -> R.string.sort_created_desc
+        LibrarySortMode.CREATED_ASC -> R.string.sort_created_asc
+    }
 
 @Composable
 private fun LibraryScreen(
     tracks: List<Track>,
     grid: Boolean,
     columns: Int,
+    sortMode: LibrarySortMode,
     importing: Boolean,
     onImport: () -> Unit,
     onSettings: () -> Unit,
     onToggleGrid: () -> Unit,
     onToggleGridColumn: (Int) -> Unit,
+    onSortMode: (LibrarySortMode) -> Unit,
     onTrack: (Track, List<Track>) -> Unit,
     onArtist: (String) -> Unit,
 ) {
-    var sortMode by remember { mutableStateOf(LibrarySortMode.ARTIST_ASC) }
     var showColumns by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
@@ -472,14 +478,7 @@ private fun LibraryScreen(
                 .any { value -> value.lowercase().contains(normalizedQuery) }
         }
     }
-    val displayTracks = when (sortMode) {
-        LibrarySortMode.NAME_ASC -> filteredTracks.sortedBy { it.title.lowercase() }
-        LibrarySortMode.NAME_DESC -> filteredTracks.sortedByDescending { it.title.lowercase() }
-        LibrarySortMode.ARTIST_ASC -> filteredTracks.sortedWith(compareBy<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
-        LibrarySortMode.ARTIST_DESC -> filteredTracks.sortedWith(compareByDescending<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
-        LibrarySortMode.CREATED_DESC -> filteredTracks.sortedByDescending { it.createdAt }
-        LibrarySortMode.CREATED_ASC -> filteredTracks.sortedBy { it.createdAt }
-    }
+    val displayTracks = filteredTracks.sortedWithMode(sortMode)
     Scaffold(containerColor = SonarElevated) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
@@ -626,7 +625,7 @@ private fun LibraryScreen(
                 SortMenu(
                     selected = sortMode,
                     onSelect = { mode ->
-                        sortMode = mode
+                        onSortMode(mode)
                         sortMenuOpen = false
                     },
                 )

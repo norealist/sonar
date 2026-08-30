@@ -62,7 +62,8 @@ class AppPlayerController(
     private var sleepJob: Job? = null
     private var wasPlayingBeforeSeek = false
     private var lastObservedState = PlayerState.IDLE
-    private var shuffleOrder: List<Int> = emptyList()
+    private var originalQueue: List<Track> = emptyList()
+    private var shuffledQueue: List<Track> = emptyList()
     private val released = AtomicBoolean(false)
     val isReleased: Boolean
         get() = released.get()
@@ -76,27 +77,55 @@ class AppPlayerController(
     }
 
     fun setQueue(tracks: List<Track>, selectedId: String? = state.value.selectedTrack?.id) {
+        originalQueue = tracks
         val targetId = state.value.selectedTrack?.id ?: selectedId
-        val index = if (targetId != null) tracks.indexOfFirst { it.id == targetId } else -1
-        val resolvedTrack = if (index >= 0) tracks[index] else state.value.selectedTrack ?: tracks.firstOrNull()
-        val finalIndex = if (resolvedTrack != null) tracks.indexOfFirst { it.id == resolvedTrack.id } else -1
+        val resolvedTrack = tracks.firstOrNull { it.id == targetId }
+            ?: state.value.selectedTrack
+            ?: tracks.firstOrNull()
 
-        mutableState.value = mutableState.value.copy(
-            queue = tracks,
-            currentIndex = finalIndex,
-            selectedTrack = resolvedTrack,
-        )
-        if (state.value.shuffle) resetShuffleOrder(finalIndex) else shuffleOrder = emptyList()
+        if (state.value.shuffle) {
+            val existingIds = shuffledQueue.map { it.id }.toSet()
+            val newIds = tracks.map { it.id }.toSet()
+            if (existingIds != newIds || shuffledQueue.isEmpty()) {
+                val rest = tracks.filterNot { it.id == resolvedTrack?.id }.shuffled()
+                shuffledQueue = if (resolvedTrack != null) listOf(resolvedTrack) + rest else tracks.shuffled()
+            }
+            val finalIndex = if (resolvedTrack != null) shuffledQueue.indexOfFirst { it.id == resolvedTrack.id } else -1
+            mutableState.value = mutableState.value.copy(
+                queue = shuffledQueue,
+                currentIndex = finalIndex,
+                selectedTrack = resolvedTrack,
+            )
+        } else {
+            val finalIndex = if (resolvedTrack != null) tracks.indexOfFirst { it.id == resolvedTrack.id } else -1
+            mutableState.value = mutableState.value.copy(
+                queue = tracks,
+                currentIndex = finalIndex,
+                selectedTrack = resolvedTrack,
+            )
+        }
     }
 
     fun selectTrack(track: Track, autoplay: Boolean = true) {
-        val index = state.value.queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        if (originalQueue.none { it.id == track.id }) {
+            originalQueue = originalQueue + track
+        }
+        val targetQueue = if (state.value.shuffle) {
+            if (shuffledQueue.none { it.id == track.id }) {
+                val rest = originalQueue.filterNot { it.id == track.id }.shuffled()
+                shuffledQueue = listOf(track) + rest
+            }
+            shuffledQueue
+        } else {
+            originalQueue
+        }
+        val index = targetQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         mutableState.value = state.value.copy(
+            queue = targetQueue,
             selectedTrack = track,
             currentIndex = index,
             error = null,
         )
-        if (state.value.shuffle) resetShuffleOrder(index)
         settings.update { it.copy(selectedTrackId = track.id, selectedIndex = index) }
         if (autoplay) MediaPlaybackService.start(appContext)
         scope.launch { openSelected(autoplay) }
@@ -195,8 +224,24 @@ class AppPlayerController(
 
     fun toggleShuffle() {
         val enabled = !state.value.shuffle
-        mutableState.value = state.value.copy(shuffle = enabled)
-        if (enabled) resetShuffleOrder(state.value.currentIndex) else shuffleOrder = emptyList()
+        val currentTrack = state.value.selectedTrack
+        if (enabled) {
+            val rest = originalQueue.filterNot { it.id == currentTrack?.id }.shuffled()
+            shuffledQueue = if (currentTrack != null) listOf(currentTrack) + rest else originalQueue.shuffled()
+            val newIndex = if (currentTrack != null) 0 else -1
+            mutableState.value = state.value.copy(
+                shuffle = true,
+                queue = shuffledQueue,
+                currentIndex = newIndex,
+            )
+        } else {
+            val newIndex = if (currentTrack != null) originalQueue.indexOfFirst { it.id == currentTrack.id } else -1
+            mutableState.value = state.value.copy(
+                shuffle = false,
+                queue = originalQueue,
+                currentIndex = newIndex,
+            )
+        }
         settings.update { it.copy(shuffle = enabled) }
     }
 
@@ -292,16 +337,12 @@ class AppPlayerController(
             openSelected(autoplay = true)
             return
         }
-        val resolved = if (current.shuffle && current.queue.size > 1) {
-            resolveShuffleIndex(current, forward, automatic)
-        } else {
-            val nextIndex = if (forward) current.currentIndex + 1 else current.currentIndex - 1
-            when {
-                nextIndex in current.queue.indices -> nextIndex
-                automatic && current.repeatMode == RepeatMode.ALL -> if (forward) 0 else current.queue.lastIndex
-                !automatic -> if (forward) 0 else current.queue.lastIndex
-                else -> null
-            }
+        val nextIndex = if (forward) current.currentIndex + 1 else current.currentIndex - 1
+        val resolved = when {
+            nextIndex in current.queue.indices -> nextIndex
+            automatic && current.repeatMode == RepeatMode.ALL -> if (forward) 0 else current.queue.lastIndex
+            !automatic -> if (forward) 0 else current.queue.lastIndex
+            else -> null
         }
         if (resolved == null) {
             if (automatic) mutableState.value = state.value.copy(coreState = PlayerState.COMPLETED)
@@ -354,35 +395,5 @@ class AppPlayerController(
             gateway.setVolume(settings.volume)
             gateway.setHighResolutionOutputEnabled(settings.highResolutionOutput)
         }
-    }
-
-    private fun resetShuffleOrder(currentIndex: Int) {
-        val queue = state.value.queue
-        if (queue.isEmpty()) {
-            shuffleOrder = emptyList()
-            return
-        }
-        val rest = queue.indices.filterNot { it == currentIndex }.shuffled()
-        shuffleOrder = if (currentIndex in queue.indices) listOf(currentIndex) + rest else rest
-    }
-
-    private fun resolveShuffleIndex(current: PlayerUiState, forward: Boolean, automatic: Boolean): Int? {
-        if (shuffleOrder.size != current.queue.size || current.currentIndex !in shuffleOrder) {
-            resetShuffleOrder(current.currentIndex)
-        }
-        val currentPosition = shuffleOrder.indexOf(current.currentIndex)
-        if (currentPosition < 0) return null
-        val nextPosition = if (forward) currentPosition + 1 else currentPosition - 1
-        if (nextPosition in shuffleOrder.indices) return shuffleOrder[nextPosition]
-
-        if (automatic && current.repeatMode == RepeatMode.ALL) {
-            resetShuffleOrder(current.currentIndex)
-            return shuffleOrder.getOrNull(1) ?: current.currentIndex
-        }
-        if (!automatic) {
-            resetShuffleOrder(current.currentIndex)
-            return if (forward) shuffleOrder.getOrNull(1) else shuffleOrder.lastOrNull()
-        }
-        return null
     }
 }

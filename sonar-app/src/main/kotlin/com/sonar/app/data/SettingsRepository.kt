@@ -48,6 +48,7 @@ class PersistentSettingsRepository private constructor(context: Context) : Setti
             .putInt("selectedIndex", next.selectedIndex)
             .putString("language", next.language.name)
             .putBoolean("hapticFeedback", next.hapticFeedback)
+            .putString("sortMode", next.sortMode.name)
             .apply()
     }
 
@@ -71,5 +72,8 @@ class PersistentSettingsRepository private constructor(context: Context) : Setti
             AppLanguage.valueOf(preferences.getString("language", AppLanguage.SYSTEM.name)!!)
         }.getOrDefault(AppLanguage.SYSTEM),
         hapticFeedback = preferences.getBoolean("hapticFeedback", true),
+        sortMode = runCatching {
+            LibrarySortMode.valueOf(preferences.getString("sortMode", LibrarySortMode.ARTIST_ASC.name)!!)
+        }.getOrDefault(LibrarySortMode.ARTIST_ASC),
     )
 }

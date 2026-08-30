@@ -20,12 +20,15 @@ import com.sonar.app.data.Track
 import com.sonar.app.player.AppPlayerController
 import com.sonar.app.player.PlayerControllerHolder
 import com.sonar.app.player.PlayerUiState
+import com.sonar.app.data.LibrarySortMode
+import com.sonar.app.data.sortedWithMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -54,16 +57,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
-            library.snapshot.collectLatest { snapshot ->
-                val activeTrackId = controller.state.value.selectedTrack?.id ?: settings.current.selectedTrackId
-                controller.setQueue(snapshot.tracks, activeTrackId)
-                controller.setFavorite(controller.state.value.selectedTrack?.let { it.id in snapshot.favoriteTrackIds } ?: false)
+            combine(library.snapshot, settings.settings) { snapshot, currentSettings ->
+                val sorted = snapshot.tracks.sortedWithMode(currentSettings.sortMode)
+                Triple(sorted, snapshot.favoriteTrackIds, currentSettings.selectedTrackId)
+            }.collectLatest { (tracks, favoriteIds, savedSelectedId) ->
+                val activeTrackId = controller.state.value.selectedTrack?.id ?: savedSelectedId
+                controller.setQueue(tracks, activeTrackId)
+                controller.setFavorite(controller.state.value.selectedTrack?.let { it.id in favoriteIds } ?: false)
                 val targetId = controller.state.value.selectedTrack?.id ?: activeTrackId
                 targetId?.let { selectedId ->
-                    snapshot.tracks.firstOrNull { it.id == selectedId }?.let { mutableLastSelectedTrack.value = it }
+                    tracks.firstOrNull { it.id == selectedId }?.let { mutableLastSelectedTrack.value = it }
                 }
             }
         }
+    }
+
+    fun setSortMode(mode: LibrarySortMode) {
+        settings.update { it.copy(sortMode = mode) }
     }
 
     fun navigate(screen: AppScreen) {
@@ -141,7 +151,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         controller.setFavorite(track.id in library.snapshot.value.favoriteTrackIds)
     }
 
-    fun playTrack(track: Track, queue: List<Track> = library.snapshot.value.tracks) {
+    fun playTrack(track: Track, queue: List<Track> = library.snapshot.value.tracks.sortedWithMode(settings.current.sortMode)) {
         controller.setQueue(queue, track.id)
         selectTrack(track)
         mutableScreen.value = AppScreen.PLAYER

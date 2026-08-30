@@ -53,6 +53,24 @@ enum class Sheet {
     SLEEP_TIMER,
 }
 
+enum class LibrarySortMode {
+    ARTIST_ASC,
+    ARTIST_DESC,
+    NAME_ASC,
+    NAME_DESC,
+    CREATED_DESC,
+    CREATED_ASC,
+}
+
+fun List<Track>.sortedWithMode(mode: LibrarySortMode): List<Track> = when (mode) {
+    LibrarySortMode.NAME_ASC -> sortedBy { it.title.lowercase() }
+    LibrarySortMode.NAME_DESC -> sortedByDescending { it.title.lowercase() }
+    LibrarySortMode.ARTIST_ASC -> sortedWith(compareBy<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
+    LibrarySortMode.ARTIST_DESC -> sortedWith(compareByDescending<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
+    LibrarySortMode.CREATED_DESC -> sortedByDescending { it.createdAt }
+    LibrarySortMode.CREATED_ASC -> sortedBy { it.createdAt }
+}
+
 enum class AppLanguage(val code: String) {
     SYSTEM("system"),
     RU("ru"),
@@ -73,6 +91,7 @@ data class AppSettings(
     val selectedIndex: Int = 0,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val hapticFeedback: Boolean = true,
+    val sortMode: LibrarySortMode = LibrarySortMode.ARTIST_ASC,
 )
 
 data class SleepTimerState(
