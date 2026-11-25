@@ -369,6 +369,11 @@ fun DualModeControl(
         Icons.Rounded.Repeat
     }
     val active = if (mode == SubControlMode.SHUFFLE) shuffle else repeat != RepeatMode.OFF
+    val displayColor by animateColorAsState(
+        targetValue = if (active) accent else Color.White.copy(alpha = .86f),
+        animationSpec = tween(400, easing = ExpressiveEasing),
+        label = "dualModeColor",
+    )
     val subControlDesc = if (mode == SubControlMode.SHUFFLE) {
         stringResource(R.string.cd_shuffle)
     } else if (repeat == RepeatMode.ONE) {
@@ -377,11 +382,7 @@ fun DualModeControl(
         stringResource(R.string.cd_repeat)
     }
     Surface(
-        color = if (active) {
-            accent
-        } else {
-            Color.White.copy(alpha = .86f)
-        },
+        color = displayColor,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = .15f)),
         modifier = modifier

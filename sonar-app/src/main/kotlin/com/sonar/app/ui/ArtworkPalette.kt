@@ -28,6 +28,10 @@ data class SonarThemePalette(
     val accentVibrant: Color = SonarGreen,
     val textTrackInfo: Color = Color(0xFFB4EAEE),
     val buttonSecondary: Color = Color(0xFF2A3430),
+    val buttonShuffle: Color = buttonSecondary,
+    val buttonRepeat: Color = buttonSecondary,
+    val scrubberColor: Color = Color(0xFF8BE8C5),
+    val artworkGlow: Color = SonarGreen,
     val textPrimary: Color = Color.White,
     val textSecondary: Color = Color.White.copy(alpha = 0.70f),
     val controlPlayPausePill: Color = Color.White,
@@ -141,34 +145,27 @@ fun rememberAssetArtwork(path: String): LoadedArtwork {
 }
 
 /**
- * SONAR TOP-4 DOMINANT PALETTE ARCHITECTURE (v3.0)
+ * SONAR ITTEN RYB MONOCHROME + ANALOGOUS TRIAD PALETTE ARCHITECTURE (v4.0)
  *
  * 1. Safety & Geometry:
  *    - Memory Guard: Ensure Software ARGB_8888 Bitmap
  *    - Perimeter Pruning: Strip 8% margins on all 4 sides (removes vinyl edges, NCS/Monstercat logos)
  *    - Micro-Scale: Bilinear resize to exact 24 x 24 resolution (576 total pixels)
  *
- * 2. Quantization Engine:
- *    - 24-Index Selective / Median-Cut (Dither: None, Forced: None)
- *    - Hard pixel clustering — smooth gradients flatten into solid color zones
+ * 2. Quantization & Key Hue Selection:
+ *    - 24-Index Median Cut (Dither: None)
+ *    - Monochrome Check: max(S) < 0.08 -> neutral slate monochrome theme
+ *    - Discard extreme dark/bright noise: L < 0.07 OR L > 0.94 OR (R < 18 AND G < 18 AND B < 18)
+ *    - Pick a single representative base color (H0, S0) weighted by population & chroma
  *
- * 3. Black-Void Filtering & Histogram Sorting:
- *    - Discard near-black: L < 0.07 OR (R < 18 AND G < 18 AND B < 18)
- *    - Sort valid slots strictly by Pixel Population (Area %) descending
- *
- * 4. Role Assignment (Top-4 Candidates):
- *    - 1. Background Surface: Top-1 valid color by highest pixel area
- *    - 2. Like / Favorite: Max Saturation (S) in Top-4 (fallback to Slot #2)
- *    - 3. Next / Prev Buttons: First remaining Top slot with Hue delta |ΔH| >= 20° from Background
- *    - 4. Shuffle / Repeat: Next remaining available slot from Top-4 list
- *
- * 5. Semantic HSL Calibration:
- *    - backgroundSurface: Hue = Dom1.H, S = min(Dom1.S, 0.25), L = 0.28 (Velvet)
- *    - surfaceContainer:  Hue = Dom1.H, S = min(Dom1.S, 0.22), L = 0.34
- *    - buttonFavorite:    Hue = Accent.H, S = max(Accent.S, 0.60), L = 0.52..0.60
- *    - buttonNextPrev:    Hue = NextPrev.H, S = max(NextPrev.S, 0.45), L = 0.48 (Contrast lock for dark glyphs)
- *    - buttonShuffleRepeat: Hue = Shuff.H, S = min(Shuff.S, 0.35), L = 0.35..0.42
- *    - textTrackCount:    Hue = Accent.H, S = 0.65, L = 0.82 (WCAG 7:1 ratio)
+ * 3. Itten RYB Color Wheel Harmony:
+ *    - Monochrome Core (all derived from H0):
+ *      * backgroundSurface, surfaceContainer, buttonControl (Next/Prev),
+ *        textTrackInfo, artworkGlow, and scrubberColor (brighter than artworkGlow)
+ *    - Analogous Triad on Itten's 12-sector RYB wheel (H_ryb - 30°, H_ryb, H_ryb + 30°):
+ *      * Like (accentVibrant): H_ryb (center, highest saturation in the triad)
+ *      * Shuffle (buttonShuffle): H_ryb - 30° (moderate saturation)
+ *      * Repeat (buttonRepeat): H_ryb + 30° (moderate saturation)
  */
 fun extractArtworkPalette(bitmap: Bitmap): SonarThemePalette {
     // STAGE 1: IMAGE INGESTION & GEOMETRY
@@ -194,20 +191,31 @@ fun extractArtworkPalette(bitmap: Bitmap): SonarThemePalette {
     }
 
     // 1.3 Micro-Scale: Bilinear resize to exact 24 x 24 resolution (576 total pixels)
-    val scaled = Bitmap.createScaledBitmap(cropped, 24, 24, true)
-    val pixels = IntArray(24 * 24)
-    scaled.getPixels(pixels, 0, 24, 0, 0, 24, 24)
+    // Temporarily disabled (kept commented for quick restore) to test palette extraction without downscaling:
+    // val scaled = Bitmap.createScaledBitmap(cropped, 24, 24, true)
+    // val pixels = IntArray(24 * 24)
+    // scaled.getPixels(pixels, 0, 24, 0, 0, 24, 24)
+    val croppedW = cropped.width
+    val croppedH = cropped.height
+    val pixels = IntArray(croppedW * croppedH)
+    cropped.getPixels(pixels, 0, croppedW, 0, 0, croppedW, croppedH)
 
-    return extractPaletteFromPixels(pixels)
+    return extractPaletteFromPixels(pixels, mutateInPlace = true)
 }
 
-private class MedianCutBox(val pixels: List<Int>) {
+private class MedianCutBox(
+    private val pixels: IntArray,
+    private val scratch: IntArray,
+    private val start: Int,
+    private val end: Int,
+) {
     var minR = 255; var maxR = 0
     var minG = 255; var maxG = 0
     var minB = 255; var maxB = 0
 
     init {
-        for (p in pixels) {
+        for (i in start until end) {
+            val p = pixels[i]
             val r = (p shr 16) and 0xFF
             val g = (p shr 8) and 0xFF
             val b = p and 0xFF
@@ -220,42 +228,56 @@ private class MedianCutBox(val pixels: List<Int>) {
         }
     }
 
+    val size: Int get() = end - start
     val rangeR: Int get() = maxR - minR
     val rangeG: Int get() = maxG - minG
     val rangeB: Int get() = maxB - minB
     val maxRange: Int get() = maxOf(rangeR, rangeG, rangeB)
 
     fun split(): Pair<MedianCutBox, MedianCutBox>? {
-        if (pixels.size <= 1 || maxRange == 0) return null
+        if (size <= 1 || maxRange == 0) return null
 
-        val sorted = when {
-            rangeR >= rangeG && rangeR >= rangeB -> {
-                pixels.sortedBy { (it shr 16) and 0xFF }
-            }
-            rangeG >= rangeB -> {
-                pixels.sortedBy { (it shr 8) and 0xFF }
-            }
-            else -> {
-                pixels.sortedBy { it and 0xFF }
-            }
+        val shift = when {
+            rangeR >= rangeG && rangeR >= rangeB -> 16
+            rangeG >= rangeB -> 8
+            else -> 0
         }
 
-        val mid = sorted.size / 2
-        val box1 = MedianCutBox(sorted.subList(0, mid))
-        val box2 = MedianCutBox(sorted.subList(mid, sorted.size))
-        return Pair(box1, box2)
+        val counts = IntArray(256)
+        for (i in start until end) {
+            counts[(pixels[i] shr shift) and 0xFF]++
+        }
+        var offset = start
+        for (v in 0 until 256) {
+            val c = counts[v]
+            counts[v] = offset
+            offset += c
+        }
+        for (i in start until end) {
+            val p = pixels[i]
+            val bucket = (p shr shift) and 0xFF
+            scratch[counts[bucket]++] = p
+        }
+        System.arraycopy(scratch, start, pixels, start, size)
+
+        val mid = start + size / 2
+        return Pair(
+            MedianCutBox(pixels, scratch, start, mid),
+            MedianCutBox(pixels, scratch, mid, end),
+        )
     }
 
     fun toSlot(): QuantizedSlot {
         var sumR = 0L
         var sumG = 0L
         var sumB = 0L
-        for (p in pixels) {
+        for (i in start until end) {
+            val p = pixels[i]
             sumR += (p shr 16) and 0xFF
             sumG += (p shr 8) and 0xFF
             sumB += p and 0xFF
         }
-        val count = pixels.size.coerceAtLeast(1)
+        val count = size.coerceAtLeast(1)
         val avgR = (sumR / count).toInt().coerceIn(0, 255)
         val avgG = (sumG / count).toInt().coerceIn(0, 255)
         val avgB = (sumB / count).toInt().coerceIn(0, 255)
@@ -272,10 +294,16 @@ private class MedianCutBox(val pixels: List<Int>) {
     }
 }
 
-fun medianCutQuantize(pixels: IntArray, targetBins: Int = 24): List<QuantizedSlot> {
+fun medianCutQuantize(
+    pixels: IntArray,
+    targetBins: Int = 24,
+    mutateInPlace: Boolean = false,
+): List<QuantizedSlot> {
     if (pixels.isEmpty()) return emptyList()
 
-    val initialBox = MedianCutBox(pixels.toList())
+    val working = if (mutateInPlace) pixels else pixels.copyOf()
+    val scratch = IntArray(working.size)
+    val initialBox = MedianCutBox(working, scratch, 0, working.size)
     val queue = PriorityQueue<MedianCutBox>(compareByDescending { it.maxRange })
     queue.add(initialBox)
 
@@ -298,11 +326,14 @@ fun medianCutQuantize(pixels: IntArray, targetBins: Int = 24): List<QuantizedSlo
     return queue.map { it.toSlot() }
 }
 
-fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
+fun extractPaletteFromPixels(
+    pixels: IntArray,
+    mutateInPlace: Boolean = false,
+): SonarThemePalette {
     if (pixels.isEmpty()) return neutralMonochromeTheme()
 
     // STAGE 2: QUANTIZATION (24-INDEX CLUT)
-    val slots = medianCutQuantize(pixels, targetBins = 24)
+    val slots = medianCutQuantize(pixels, targetBins = 24, mutateInPlace = mutateInPlace)
     if (slots.isEmpty()) return neutralMonochromeTheme()
 
     // Monochrome check: If artwork is pure grayscale (max S < 0.08), return neutral slate theme
@@ -311,81 +342,97 @@ fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
         return neutralMonochromeTheme()
     }
 
-    // STAGE 3: BLACK-VOID FILTERING & HISTOGRAM SORTING
-    // Exclude near-black: L < 0.07 OR (R < 18 AND G < 18 AND B < 18)
+    // STAGE 3: NOISE FILTERING & KEY BASE HUE SELECTION
+    // Exclude near-black void and blown-out white glare
     val validSlots = slots.filter { slot ->
-        slot.l >= 0.07f && !(slot.r < 18 && slot.g < 18 && slot.b < 18)
+        slot.l in 0.07f..0.94f && !(slot.r < 18 && slot.g < 18 && slot.b < 18)
     }
+    val candidates = if (validSlots.isNotEmpty()) validSlots else slots
+    val totalPopulation = candidates.sumOf { it.population }.coerceAtLeast(1)
 
-    // Output: Ranked list of valid colors sorted strictly by Pixel Population (Area %) descending
-    val ranked = (if (validSlots.isNotEmpty()) validSlots else slots)
-        .sortedByDescending { it.population }
+    // Pick single key base slot balancing area dominance and chromatic presence
+    val baseSlot = candidates.maxByOrNull { slot ->
+        val areaRatio = slot.population.toFloat() / totalPopulation.toFloat()
+        val chromaBoost = slot.s * slot.s + 0.04f
+        val lightnessBalance = 1f - abs(slot.l - 0.5f) * 0.55f
+        areaRatio * chromaBoost * lightnessBalance
+    } ?: return neutralMonochromeTheme()
 
-    // STAGE 4: TOP-4 ROLE ASSIGNMENT LOGIC
-    val top4 = ranked.take(4)
-    if (top4.isEmpty()) return neutralMonochromeTheme()
+    val baseHueRgb = baseSlot.h
+    val baseSat = baseSlot.s
+    val baseHueRyb = rgbHueToIttenRyb(baseHueRgb)
 
-    // 1. Background Surface: Top-1 valid color by highest pixel area
-    val slotBg = top4[0]
-
-    // 2. Like / Favorite: Slot with highest Saturation (S) among Top-4 candidates
-    // (falls back to Slot #2 if all S are equal)
-    val maxS = top4.maxOf { it.s }
-    val minS = top4.minOf { it.s }
-    val slotFav = if (maxS - minS > 0.02f) {
-        top4.maxByOrNull { it.s } ?: top4.getOrElse(1) { slotBg }
-    } else {
-        top4.getOrElse(1) { slotBg }
-    }
-
-    // 3. Next / Prev Buttons: First remaining Top slot with Hue delta |ΔH| >= 20° from Background
-    // (prevents single-sky gradient cloning)
-    val slotNextPrev = top4.firstOrNull { it != slotBg && circularHueDistance(it.h, slotBg.h) >= 20f }
-        ?: top4.firstOrNull { it != slotBg }
-        ?: slotBg.copy(h = (slotBg.h + 30f) % 360f, s = slotBg.s.coerceAtLeast(0.45f))
-
-    // 4. Shuffle / Repeat: Next remaining available slot from the Top-4 list
-    val remainingSlots = top4.filter { it != slotBg && it != slotFav && it != slotNextPrev }
-    val slotShuffleRepeat = remainingSlots.firstOrNull()
-        ?: top4.getOrNull(2)
-        ?: top4.getOrNull(1)
-        ?: slotBg
-
-    // STAGE 5: SEMANTIC HSL CALIBRATION (CONTRAST GUARANTEE)
+    // STAGE 4: MONOCHROME CORE (Everything else in the player shares H0)
     val bgSurface = hslToColor(
-        hue = slotBg.h,
-        saturation = slotBg.s.coerceAtMost(0.25f),
-        lightness = 0.28f, // Velvet
+        hue = baseHueRgb,
+        saturation = baseSat.coerceAtMost(0.24f),
+        lightness = 0.24f,
     )
 
     val surfaceContainer = hslToColor(
-        hue = slotBg.h,
-        saturation = slotBg.s.coerceAtMost(0.22f),
-        lightness = 0.34f,
+        hue = baseHueRgb,
+        saturation = baseSat.coerceAtMost(0.22f),
+        lightness = 0.30f,
     )
 
-    val buttonFavorite = hslToColor(
-        hue = slotFav.h,
-        saturation = slotFav.s.coerceAtLeast(0.60f),
-        lightness = slotFav.l.coerceIn(0.52f, 0.60f),
-    )
-
-    val buttonNextPrev = hslToColor(
-        hue = slotNextPrev.h,
-        saturation = slotNextPrev.s.coerceAtLeast(0.45f),
-        lightness = 0.48f, // Mid-tone brightness locks contrast for dark glyphs
-    )
-
-    val buttonShuffleRepeat = hslToColor(
-        hue = slotShuffleRepeat.h,
-        saturation = slotShuffleRepeat.s.coerceAtMost(0.35f),
-        lightness = slotShuffleRepeat.l.coerceIn(0.35f, 0.42f),
+    val buttonNextPrev = calibratedHslColor(
+        hue = baseHueRgb,
+        saturation = baseSat.coerceIn(0.22f, 0.42f),
+        targetLightness = 0.50f,
+        forDarkGlyph = true,
     )
 
     val textTrackCount = hslToColor(
-        hue = slotFav.h,
-        saturation = 0.65f,
-        lightness = 0.82f, // WCAG 7:1 ratio
+        hue = baseHueRgb,
+        saturation = baseSat.coerceIn(0.35f, 0.60f),
+        lightness = 0.82f,
+    )
+
+    // Artwork glow (under artwork) vs Scrubber (progress bar, visibly brighter)
+    val artworkGlow = hslToColor(
+        hue = baseHueRgb,
+        saturation = baseSat.coerceIn(0.38f, 0.62f),
+        lightness = 0.54f,
+    )
+
+    val scrubberColor = hslToColor(
+        hue = baseHueRgb,
+        saturation = baseSat.coerceAtLeast(0.55f),
+        lightness = 0.72f,
+    )
+
+    // STAGE 5: ITTEN RYB ANALOGOUS TRIAD (Like, Shuffle, Repeat)
+    // Analogous triad at ±16° RYB:
+    //   * Like (center): lowered saturation (~5-10% softer than before, still most saturated in triad)
+    //   * Shuffle (Secondary A): H_ryb + 16° with Pastel HSV preset (S ~ 50%, V ~ 68-72%)
+    //   * Repeat  (Secondary B): H_ryb - 16° with Pastel HSV preset (S ~ 50%, V ~ 68-72%)
+    val shuffleHueRgb = ittenRybToRgbHue(baseHueRyb + 16f)
+    val repeatHueRgb = ittenRybToRgbHue(baseHueRyb - 16f)
+
+    val likeSat = (baseSat - 0.08f).coerceIn(0.65f, 0.72f)
+    val buttonFavorite = calibratedHslColor(
+        hue = baseHueRgb,
+        saturation = likeSat,
+        targetLightness = 0.54f,
+        forDarkGlyph = false,
+    )
+
+    val pastelSatHsv = if (baseSat >= 0.40f) {
+        0.50f
+    } else {
+        (0.20f + baseSat * 0.75f).coerceIn(0.24f, 0.50f)
+    }
+
+    val buttonShuffle = calibratedPastelHsvColor(
+        hue = shuffleHueRgb,
+        saturationHsv = pastelSatHsv,
+        targetValueHsv = 0.68f,
+    )
+
+    val buttonRepeat = calibratedPastelHsvColor(
+        hue = repeatHueRgb,
+        saturationHsv = pastelSatHsv,
+        targetValueHsv = 0.68f,
     )
 
     return SonarThemePalette(
@@ -394,7 +441,11 @@ fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
         buttonControl = buttonNextPrev,
         accentVibrant = buttonFavorite,
         textTrackInfo = textTrackCount,
-        buttonSecondary = buttonShuffleRepeat,
+        buttonSecondary = buttonShuffle,
+        buttonShuffle = buttonShuffle,
+        buttonRepeat = buttonRepeat,
+        scrubberColor = scrubberColor,
+        artworkGlow = artworkGlow,
         textPrimary = Color.White,
         textSecondary = Color.White.copy(alpha = 0.70f),
         controlPlayPausePill = Color.White,
@@ -403,19 +454,158 @@ fun extractPaletteFromPixels(pixels: IntArray): SonarThemePalette {
     )
 }
 
-fun neutralMonochromeTheme(): SonarThemePalette = SonarThemePalette(
-    backgroundSurface = hslToColor(220f, 0.08f, 0.28f),
-    surfaceContainer = hslToColor(220f, 0.08f, 0.34f),
-    buttonControl = hslToColor(220f, 0.10f, 0.48f),
-    accentVibrant = hslToColor(220f, 0.12f, 0.56f),
-    textTrackInfo = hslToColor(220f, 0.05f, 0.82f),
-    buttonSecondary = hslToColor(220f, 0.08f, 0.38f),
-    textPrimary = Color.White,
-    textSecondary = Color.White.copy(alpha = 0.70f),
-    controlPlayPausePill = Color.White,
-    controlPlayPauseIcon = Color(0xFF111318),
-    controlInactive = Color.White.copy(alpha = 0.15f),
+fun neutralMonochromeTheme(): SonarThemePalette {
+    val bg = hslToColor(220f, 0.08f, 0.24f)
+    val container = hslToColor(220f, 0.08f, 0.30f)
+    val control = hslToColor(220f, 0.10f, 0.50f)
+    val fav = hslToColor(220f, 0.14f, 0.54f)
+    val shuffle = hslToColor(220f, 0.08f, 0.48f)
+    val repeat = hslToColor(220f, 0.08f, 0.44f)
+    val text = hslToColor(220f, 0.05f, 0.82f)
+    val glow = hslToColor(220f, 0.10f, 0.54f)
+    val scrubber = hslToColor(220f, 0.12f, 0.72f)
+    return SonarThemePalette(
+        backgroundSurface = bg,
+        surfaceContainer = container,
+        buttonControl = control,
+        accentVibrant = fav,
+        textTrackInfo = text,
+        buttonSecondary = shuffle,
+        buttonShuffle = shuffle,
+        buttonRepeat = repeat,
+        scrubberColor = scrubber,
+        artworkGlow = glow,
+        textPrimary = Color.White,
+        textSecondary = Color.White.copy(alpha = 0.70f),
+        controlPlayPausePill = Color.White,
+        controlPlayPauseIcon = Color(0xFF111318),
+        controlInactive = Color.White.copy(alpha = 0.15f),
+    )
+}
+
+private val ITTEN_RGB_ANCHORS = floatArrayOf(
+    0f,   // 0°   RYB: Red
+    15f,  // 30°  RYB: Red-Orange
+    30f,  // 60°  RYB: Orange
+    45f,  // 90°  RYB: Yellow-Orange
+    60f,  // 120° RYB: Yellow
+    90f,  // 150° RYB: Yellow-Green
+    120f, // 180° RYB: Green
+    180f, // 210° RYB: Blue-Green
+    240f, // 240° RYB: Blue
+    260f, // 270° RYB: Blue-Violet
+    280f, // 300° RYB: Violet
+    320f, // 330° RYB: Red-Violet
+    360f, // 360° RYB: Red
 )
+
+private val ITTEN_RYB_ANCHORS = floatArrayOf(
+    0f, 30f, 60f, 90f, 120f, 150f, 180f, 210f, 240f, 270f, 300f, 330f, 360f
+)
+
+/**
+ * Converts standard RGB/HSL hue [0..360) to Itten's 12-sector RYB wheel hue [0..360).
+ */
+fun rgbHueToIttenRyb(rgbHue: Float): Float {
+    val h = ((rgbHue % 360f) + 360f) % 360f
+    return interpolateWheel(h, ITTEN_RGB_ANCHORS, ITTEN_RYB_ANCHORS) % 360f
+}
+
+/**
+ * Converts Itten's 12-sector RYB wheel hue [0..360) back to standard RGB/HSL hue [0..360).
+ */
+fun ittenRybToRgbHue(rybHue: Float): Float {
+    val h = ((rybHue % 360f) + 360f) % 360f
+    return interpolateWheel(h, ITTEN_RYB_ANCHORS, ITTEN_RGB_ANCHORS) % 360f
+}
+
+private fun interpolateWheel(value: Float, fromAnchors: FloatArray, toAnchors: FloatArray): Float {
+    for (i in 0 until fromAnchors.lastIndex) {
+        val x0 = fromAnchors[i]
+        val x1 = fromAnchors[i + 1]
+        if (value in x0..x1) {
+            val t = if (x1 > x0) (value - x0) / (x1 - x0) else 0f
+            return toAnchors[i] + t * (toAnchors[i + 1] - toAnchors[i])
+        }
+    }
+    return value
+}
+
+/**
+ * Builds a Pastel HSV color (S ~ 50%, V ~ 68-75%) with compressed contrast range
+ * and gentle luminance floor so dark icons (#111318) remain readable across all hues.
+ */
+private fun calibratedPastelHsvColor(
+    hue: Float,
+    saturationHsv: Float,
+    targetValueHsv: Float,
+): Color {
+    var v = targetValueHsv.coerceIn(0.58f, 0.78f)
+    repeat(8) {
+        val rgb = sonarHsvToRgb(hue, saturationHsv, v)
+        val lum = relativeLuminance(rgb[0], rgb[1], rgb[2])
+        if (lum >= 0.145f) return Color(rgb[0], rgb[1], rgb[2])
+        v = (v + 0.025f).coerceAtMost(0.80f)
+    }
+    val rgb = sonarHsvToRgb(hue, saturationHsv, v)
+    return Color(rgb[0], rgb[1], rgb[2])
+}
+
+fun sonarHsvToRgb(h: Float, s: Float, v: Float): IntArray {
+    val hue = ((h % 360f) + 360f) % 360f
+    val sat = s.coerceIn(0f, 1f)
+    val value = v.coerceIn(0f, 1f)
+    val c = value * sat
+    val x = c * (1f - abs((hue / 60f) % 2f - 1f))
+    val m = value - c
+    val (rPrime, gPrime, bPrime) = when ((hue / 60f).toInt()) {
+        0 -> Triple(c, x, 0f)
+        1 -> Triple(x, c, 0f)
+        2 -> Triple(0f, c, x)
+        3 -> Triple(0f, x, c)
+        4 -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    val r = ((rPrime + m) * 255f).roundToInt().coerceIn(0, 255)
+    val g = ((gPrime + m) * 255f).roundToInt().coerceIn(0, 255)
+    val b = ((bPrime + m) * 255f).roundToInt().coerceIn(0, 255)
+    return intArrayOf(r, g, b)
+}
+
+/**
+ * Adjusts HSL lightness slightly when needed so bright yellow/cyan or deep blue/violet hues
+ * keep clean icon contrast for either dark (#111318) or white glyphs.
+ */
+private fun calibratedHslColor(
+    hue: Float,
+    saturation: Float,
+    targetLightness: Float,
+    forDarkGlyph: Boolean,
+): Color {
+    var l = targetLightness.coerceIn(0.25f, 0.75f)
+    repeat(12) {
+        val rgb = sonarHslToRgb(hue, saturation, l)
+        val lum = relativeLuminance(rgb[0], rgb[1], rgb[2])
+        if (forDarkGlyph) {
+            // Ensure luminance >= 0.19 (~4.2:1 against #111318)
+            if (lum >= 0.19f) return Color(rgb[0], rgb[1], rgb[2])
+            l = (l + 0.025f).coerceAtMost(0.75f)
+        } else {
+            // Ensure luminance <= 0.28 (~3.1:1 against #FFFFFF for large heart icon)
+            if (lum <= 0.28f) return Color(rgb[0], rgb[1], rgb[2])
+            l = (l - 0.025f).coerceAtLeast(0.32f)
+        }
+    }
+    return hslToColor(hue, saturation, l)
+}
+
+private fun relativeLuminance(r: Int, g: Int, b: Int): Float {
+    fun linear(c: Int): Float {
+        val v = c / 255f
+        return if (v <= 0.04045f) v / 12.92f else Math.pow(((v + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+    }
+    return 0.2126f * linear(r) + 0.7152f * linear(g) + 0.0722f * linear(b)
+}
 
 fun circularHueDistance(h1: Float, h2: Float): Float {
     val diff = abs(h1 - h2) % 360f

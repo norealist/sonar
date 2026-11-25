@@ -67,6 +67,32 @@ class SonarDynamicPaletteTest {
         }
     }
 
+    private fun colorHsl(color: androidx.compose.ui.graphics.Color): FloatArray {
+        val r = (color.red * 255f).toInt().coerceIn(0, 255)
+        val g = (color.green * 255f).toInt().coerceIn(0, 255)
+        val b = (color.blue * 255f).toInt().coerceIn(0, 255)
+        return sonarRgbToHsl(r, g, b)
+    }
+
+    @Test
+    fun testIttenRybConversionAndRoundTrip() {
+        assertEquals(0f, rgbHueToIttenRyb(0f), 0.5f)
+        assertEquals(60f, rgbHueToIttenRyb(30f), 0.5f)   // Orange
+        assertEquals(120f, rgbHueToIttenRyb(60f), 0.5f)  // Yellow
+        assertEquals(180f, rgbHueToIttenRyb(120f), 0.5f) // Green
+        assertEquals(240f, rgbHueToIttenRyb(240f), 0.5f) // Blue
+        assertEquals(300f, rgbHueToIttenRyb(280f), 0.5f) // Violet
+
+        for (deg in 0 until 360 step 5) {
+            val ryb = rgbHueToIttenRyb(deg.toFloat())
+            val back = ittenRybToRgbHue(ryb)
+            assertTrue(
+                "RYB roundtrip failed for $deg deg -> ryb=$ryb -> back=$back",
+                circularHueDistance(deg.toFloat(), back) < 0.5f,
+            )
+        }
+    }
+
     @Test
     fun testMonochromeDetectionFallback() {
         val total = 54 * 54
@@ -83,90 +109,92 @@ class SonarDynamicPaletteTest {
         assertEquals(expected.surfaceContainer, palette.surfaceContainer)
         assertEquals(expected.buttonControl, palette.buttonControl)
         assertEquals(expected.accentVibrant, palette.accentVibrant)
+        assertEquals(expected.buttonShuffle, palette.buttonShuffle)
+        assertEquals(expected.buttonRepeat, palette.buttonRepeat)
+        assertEquals(expected.scrubberColor, palette.scrubberColor)
+        assertEquals(expected.artworkGlow, palette.artworkGlow)
         assertEquals(expected.textTrackInfo, palette.textTrackInfo)
     }
 
     @Test
-    fun testRoleBasedHslCalibrationClamps() {
-        val total = 54 * 54
-        val pixels = IntArray(total)
-
-        // 70% deep royal blue (Dom1 candidate) -> RGB(16, 48, 144)
-        val bluePixel = (0xFF shl 24) or (16 shl 16) or (48 shl 8) or 144
-        // 20% bright amber/orange (Dom2 candidate, hue diff ~ 190 deg) -> RGB(240, 140, 10)
-        val orangePixel = (0xFF shl 24) or (240 shl 16) or (140 shl 8) or 10
-        // 10% vivid hot magenta (Vibrant candidate, max sat) -> RGB(255, 0, 128)
-        val magentaPixel = (0xFF shl 24) or (255 shl 16) or (0 shl 8) or 128
-
-        val countDom1 = (total * 0.70f).toInt()
-        val countDom2 = (total * 0.20f).toInt()
-
-        for (i in 0 until total) {
-            pixels[i] = when {
-                i < countDom1 -> bluePixel
-                i < countDom1 + countDom2 -> orangePixel
-                else -> magentaPixel
-            }
-        }
+    fun testMonochromeCoreConsistencyAndScrubberBrighterThanGlow() {
+        val total = 24 * 24
+        // Deep royal blue cover -> RGB(20, 70, 200)
+        val bluePixel = (0xFF shl 24) or (20 shl 16) or (70 shl 8) or 200
+        val pixels = IntArray(total) { bluePixel }
 
         val palette = extractPaletteFromPixels(pixels)
 
-        // Verify backgroundSurface calibration: exact concept darkSurface: S <= 0.25, L = 0.28
-        val bgR = (palette.backgroundSurface.red * 255).toInt()
-        val bgG = (palette.backgroundSurface.green * 255).toInt()
-        val bgB = (palette.backgroundSurface.blue * 255).toInt()
-        val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
+        val bgHsl = colorHsl(palette.backgroundSurface)
+        val contHsl = colorHsl(palette.surfaceContainer)
+        val ctrlHsl = colorHsl(palette.buttonControl)
+        val txtHsl = colorHsl(palette.textTrackInfo)
+        val glowHsl = colorHsl(palette.artworkGlow)
+        val scrubHsl = colorHsl(palette.scrubberColor)
 
-        assertTrue("backgroundSurface saturation should be <= 0.25, was ${bgHsl[1]}", bgHsl[1] <= 0.26f)
-        assertTrue("backgroundSurface lightness should be ~0.28, was ${bgHsl[2]}", bgHsl[2] in 0.26f..0.30f)
+        val baseH = bgHsl[0]
+        assertTrue("surfaceContainer should share monochrome hue $baseH, was ${contHsl[0]}", circularHueDistance(baseH, contHsl[0]) < 6f)
+        assertTrue("buttonControl should share monochrome hue $baseH, was ${ctrlHsl[0]}", circularHueDistance(baseH, ctrlHsl[0]) < 6f)
+        assertTrue("textTrackInfo should share monochrome hue $baseH, was ${txtHsl[0]}", circularHueDistance(baseH, txtHsl[0]) < 6f)
+        assertTrue("artworkGlow should share monochrome hue $baseH, was ${glowHsl[0]}", circularHueDistance(baseH, glowHsl[0]) < 6f)
+        assertTrue("scrubberColor should share monochrome hue $baseH, was ${scrubHsl[0]}", circularHueDistance(baseH, scrubHsl[0]) < 6f)
 
-        // Verify surfaceContainer calibration: S <= 0.22, L ~ 0.34
-        val contR = (palette.surfaceContainer.red * 255).toInt()
-        val contG = (palette.surfaceContainer.green * 255).toInt()
-        val contB = (palette.surfaceContainer.blue * 255).toInt()
-        val contHsl = sonarRgbToHsl(contR, contG, contB)
+        assertTrue("backgroundSurface saturation should be <= 0.24, was ${bgHsl[1]}", bgHsl[1] <= 0.26f)
+        assertTrue("backgroundSurface lightness should be ~0.24, was ${bgHsl[2]}", bgHsl[2] in 0.22f..0.26f)
+        assertTrue("surfaceContainer lightness should be ~0.30, was ${contHsl[2]}", contHsl[2] in 0.28f..0.32f)
+        assertTrue("textTrackInfo lightness should be ~0.82, was ${txtHsl[2]}", txtHsl[2] in 0.80f..0.85f)
 
-        assertTrue("surfaceContainer saturation should be <= 0.22, was ${contHsl[1]}", contHsl[1] <= 0.23f)
-        assertTrue("surfaceContainer lightness should be in [0.32 .. 0.36], was ${contHsl[2]}", contHsl[2] in 0.32f..0.36f)
-
-        // Verify buttonControl (buttonNextPrev) calibration: S >= 0.45, L = 0.48
-        val btnR = (palette.buttonControl.red * 255).toInt()
-        val btnG = (palette.buttonControl.green * 255).toInt()
-        val btnB = (palette.buttonControl.blue * 255).toInt()
-        val btnHsl = sonarRgbToHsl(btnR, btnG, btnB)
-
-        assertTrue("buttonControl saturation should be >= 0.45, was ${btnHsl[1]}", btnHsl[1] >= 0.44f)
-        assertTrue("buttonControl lightness should be ~0.48, was ${btnHsl[2]}", btnHsl[2] in 0.46f..0.50f)
-
-        // Verify accentVibrant (buttonFavorite) calibration: S >= 0.60, L in [0.52 .. 0.60]
-        val accR = (palette.accentVibrant.red * 255).toInt()
-        val accG = (palette.accentVibrant.green * 255).toInt()
-        val accB = (palette.accentVibrant.blue * 255).toInt()
-        val accHsl = sonarRgbToHsl(accR, accG, accB)
-
-        assertTrue("accentVibrant saturation should be >= 0.60, was ${accHsl[1]}", accHsl[1] >= 0.59f)
-        assertTrue("accentVibrant lightness should be in [0.52 .. 0.60], was ${accHsl[2]}", accHsl[2] in 0.51f..0.61f)
-
-        // Verify buttonSecondary (buttonShuffleRepeat) calibration: S <= 0.35, L in [0.35 .. 0.42]
-        val secR = (palette.buttonSecondary.red * 255).toInt()
-        val secG = (palette.buttonSecondary.green * 255).toInt()
-        val secB = (palette.buttonSecondary.blue * 255).toInt()
-        val secHsl = sonarRgbToHsl(secR, secG, secB)
-
-        assertTrue("buttonSecondary saturation should be <= 0.35, was ${secHsl[1]}", secHsl[1] <= 0.36f)
-        assertTrue("buttonSecondary lightness should be in [0.35 .. 0.42], was ${secHsl[2]}", secHsl[2] in 0.34f..0.43f)
-
-        // Verify textTrackInfo calibration: S = 0.65, L ~ 0.82
-        val txtR = (palette.textTrackInfo.red * 255).toInt()
-        val txtG = (palette.textTrackInfo.green * 255).toInt()
-        val txtB = (palette.textTrackInfo.blue * 255).toInt()
-        val txtHsl = sonarRgbToHsl(txtR, txtG, txtB)
-
-        assertTrue("textTrackInfo lightness should be >= 0.80 for WCAG contrast, was ${txtHsl[2]}", txtHsl[2] in 0.80f..0.84f)
+        assertTrue(
+            "scrubberColor (L=${scrubHsl[2]}) must be brighter than artworkGlow (L=${glowHsl[2]})",
+            scrubHsl[2] > glowHsl[2] + 0.10f,
+        )
     }
 
     @Test
-    fun testDominant1IgnoresNearBlackVoid() {
+    fun testIttenAnalogousTriadAndLikeMostSaturated() {
+        val total = 24 * 24
+        // Pure crimson/red-orange cover -> RGB(220, 60, 40)
+        val pixel = (0xFF shl 24) or (220 shl 16) or (60 shl 8) or 40
+        val pixels = IntArray(total) { pixel }
+
+        val palette = extractPaletteFromPixels(pixels)
+
+        val likeHsl = colorHsl(palette.accentVibrant)
+        val shuffleHsl = colorHsl(palette.buttonShuffle)
+        val repeatHsl = colorHsl(palette.buttonRepeat)
+
+        assertTrue(
+            "Like saturation (${likeHsl[1]}) must be strictly higher than Shuffle (${shuffleHsl[1]})",
+            likeHsl[1] > shuffleHsl[1] + 0.10f,
+        )
+        assertTrue(
+            "Like saturation (${likeHsl[1]}) must be strictly higher than Repeat (${repeatHsl[1]})",
+            likeHsl[1] > repeatHsl[1] + 0.10f,
+        )
+
+        val likeRyb = rgbHueToIttenRyb(likeHsl[0])
+        val shuffleRyb = rgbHueToIttenRyb(shuffleHsl[0])
+        val repeatRyb = rgbHueToIttenRyb(repeatHsl[0])
+
+        val expectedShuffleRyb = (likeRyb + 16f) % 360f
+        val expectedRepeatRyb = (likeRyb - 16f + 360f) % 360f
+
+        assertTrue(
+            "Like saturation (${likeHsl[1]}) should stay softly reduced in [0.64 .. 0.74]",
+            likeHsl[1] in 0.64f..0.74f,
+        )
+        assertTrue(
+            "Shuffle RYB ($shuffleRyb) should be ~16 deg above Like RYB ($likeRyb) (Secondary A)",
+            circularHueDistance(shuffleRyb, expectedShuffleRyb) < 6f,
+        )
+        assertTrue(
+            "Repeat RYB ($repeatRyb) should be ~16 deg below Like RYB ($likeRyb) (Secondary B)",
+            circularHueDistance(repeatRyb, expectedRepeatRyb) < 6f,
+        )
+    }
+
+    @Test
+    fun testBaseHueIgnoresNearBlackVoid() {
         val total = 576 // 24 x 24 canvas
         val pixels = IntArray(total)
 
@@ -181,87 +209,34 @@ class SonarDynamicPaletteTest {
         }
 
         val palette = extractPaletteFromPixels(pixels)
-
-        val bgR = (palette.backgroundSurface.red * 255).toInt()
-        val bgG = (palette.backgroundSurface.green * 255).toInt()
-        val bgB = (palette.backgroundSurface.blue * 255).toInt()
-        val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
+        val bgHsl = colorHsl(palette.backgroundSurface)
 
         // Background hue should be derived from the sky blue (~190 - 220 deg), near-black was excluded!
         assertTrue("Background hue should be blue (~200 deg), was ${bgHsl[0]}", bgHsl[0] in 180f..230f)
     }
 
     @Test
-    fun testFavoritePicksMaxSaturationInTop4() {
+    fun testChromaticAccentBeatsDarkGrayBackground() {
         val total = 576
         val pixels = IntArray(total)
 
-        // 50% royal blue (Dom1 candidate, S ~ 0.60)
-        val bluePixel = (0xFF shl 24) or (20 shl 16) or (60 shl 8) or 180
-        // 25% emerald green (Dom2 candidate, S ~ 0.50)
-        val greenPixel = (0xFF shl 24) or (40 shl 16) or (160 shl 8) or 60
-        // 15% electric crimson (Favorite candidate in Top-4, S ~ 0.90)
-        val crimsonPixel = (0xFF shl 24) or (240 shl 16) or (10 shl 8) or 80
-        // 10% dark charcoal
-        val darkPixel = (0xFF shl 24) or (30 shl 16) or (30 shl 8) or 30
+        // 80% near-neutral dark gray
+        val grayPixel = (0xFF shl 24) or (34 shl 16) or (36 shl 8) or 35
+        // 20% vivid neon crimson
+        val crimsonPixel = (0xFF shl 24) or (235 shl 16) or (25 shl 8) or 75
 
-        val countBlue = (total * 0.50f).toInt()
-        val countGreen = (total * 0.25f).toInt()
-        val countCrimson = (total * 0.15f).toInt()
-
+        val countGray = (total * 0.80f).toInt()
         for (i in 0 until total) {
-            pixels[i] = when {
-                i < countBlue -> bluePixel
-                i < countBlue + countGreen -> greenPixel
-                i < countBlue + countGreen + countCrimson -> crimsonPixel
-                else -> darkPixel
-            }
+            pixels[i] = if (i < countGray) grayPixel else crimsonPixel
         }
 
         val palette = extractPaletteFromPixels(pixels)
+        val bgHsl = colorHsl(palette.backgroundSurface)
 
-        val accR = (palette.accentVibrant.red * 255).toInt()
-        val accG = (palette.accentVibrant.green * 255).toInt()
-        val accB = (palette.accentVibrant.blue * 255).toInt()
-        val accHsl = sonarRgbToHsl(accR, accG, accB)
-
-        // Favorite accent should pick the crimson hue (~330-360 deg) due to highest S in Top-4!
-        assertTrue("Favorite accent hue should be crimson (~340 deg), was ${accHsl[0]}", accHsl[0] > 320f || accHsl[0] < 20f)
-        assertTrue("Favorite accent saturation should be >= 0.60, was ${accHsl[1]}", accHsl[1] >= 0.59f)
-    }
-
-    @Test
-    fun testNextPrevRequires20DegreeHueDelta() {
-        val total = 576
-        val pixels = IntArray(total)
-
-        // 60% cyan Dom1 (Hue ~ 180 deg) -> RGB(20, 200, 200)
-        val cyanPixel = (0xFF shl 24) or (20 shl 16) or (200 shl 8) or 200
-        // 25% teal candidate with Hue delta only 10 deg (Hue ~ 170 deg, < 20 deg) -> RGB(20, 200, 170)
-        val tealPixel = (0xFF shl 24) or (20 shl 16) or (200 shl 8) or 170
-        // 15% coral candidate with Hue delta 150 deg (Hue ~ 30 deg, >= 20 deg) -> RGB(240, 100, 40)
-        val coralPixel = (0xFF shl 24) or (240 shl 16) or (100 shl 8) or 40
-
-        val countCyan = (total * 0.60f).toInt()
-        val countTeal = (total * 0.25f).toInt()
-
-        for (i in 0 until total) {
-            pixels[i] = when {
-                i < countCyan -> cyanPixel
-                i < countCyan + countTeal -> tealPixel
-                else -> coralPixel
-            }
-        }
-
-        val palette = extractPaletteFromPixels(pixels)
-
-        val btnR = (palette.buttonControl.red * 255).toInt()
-        val btnG = (palette.buttonControl.green * 255).toInt()
-        val btnB = (palette.buttonControl.blue * 255).toInt()
-        val btnHsl = sonarRgbToHsl(btnR, btnG, btnB)
-
-        // buttonNextPrev must satisfy |H - Dom1.H| >= 20 deg, so coral (~25 deg) wins over teal!
-        assertTrue("Next/Prev button should select coral (~25 deg) with delta >= 20 deg, was ${btnHsl[0]}", btnHsl[0] in 10f..50f)
+        assertTrue(
+            "Key monochrome hue should pick crimson (~340-360/0-10 deg) instead of gray noise, was ${bgHsl[0]}",
+            bgHsl[0] > 320f || bgHsl[0] < 20f,
+        )
     }
 
     @Test
@@ -279,11 +254,7 @@ class SonarDynamicPaletteTest {
         }
 
         val palette = extractPaletteFromPixels(pixels)
-
-        val bgR = (palette.backgroundSurface.red * 255).toInt()
-        val bgG = (palette.backgroundSurface.green * 255).toInt()
-        val bgB = (palette.backgroundSurface.blue * 255).toInt()
-        val bgHsl = sonarRgbToHsl(bgR, bgG, bgB)
+        val bgHsl = colorHsl(palette.backgroundSurface)
 
         // The extracted background must be vibrant blue (~200-230 deg), NOT slate gray fallback!
         assertTrue("Extracted hue should be blue (~215 deg), was ${bgHsl[0]}", bgHsl[0] in 190f..235f)

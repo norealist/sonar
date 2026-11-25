@@ -738,7 +738,10 @@ private fun PlayerScreen(
     val animatedButtonControl by animateColorAsState(palette.buttonControl, tween(500, easing = ExpressiveEasing), label = "buttonControl")
     val animatedAccentVibrant by animateColorAsState(palette.accentVibrant, tween(500, easing = ExpressiveEasing), label = "accentVibrant")
     val animatedTextTrackInfo by animateColorAsState(palette.textTrackInfo, tween(500, easing = ExpressiveEasing), label = "textTrackInfo")
-    val animatedButtonSecondary by animateColorAsState(palette.buttonSecondary, tween(500, easing = ExpressiveEasing), label = "buttonSecondary")
+    val animatedButtonShuffle by animateColorAsState(palette.buttonShuffle, tween(500, easing = ExpressiveEasing), label = "buttonShuffle")
+    val animatedButtonRepeat by animateColorAsState(palette.buttonRepeat, tween(500, easing = ExpressiveEasing), label = "buttonRepeat")
+    val animatedScrubberColor by animateColorAsState(palette.scrubberColor, tween(500, easing = ExpressiveEasing), label = "scrubberColor")
+    val animatedArtworkGlow by animateColorAsState(palette.artworkGlow, tween(500, easing = ExpressiveEasing), label = "artworkGlow")
     var scrub by remember(track?.id) { mutableFloatStateOf(0f) }
     val duration = state.durationMs.coerceAtLeast(1L)
     val artworkScale by animateFloatAsState(if (state.isPlaying) 1.02f else 1f, animationSpec = tween(400, easing = SpringBounce), label = "artworkScale")
@@ -807,19 +810,19 @@ private fun PlayerScreen(
                     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(swipeModifier.width(380.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             ArtistHeader(track, state, animatedTextTrackInfo, Modifier.fillMaxWidth().padding(top = 4.dp), alignEnd = false, onArtist = onArtist, artistTranslationX = horizontalOffset)
-                            Artwork(track, Modifier.widthIn(max = 320.dp).align(Alignment.CenterHorizontally).aspectRatio(1f).graphicsLayer { translationX = horizontalOffset; scaleX = artworkScale; scaleY = artworkScale }.border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(32.dp)).shadow(artworkShadow, RoundedCornerShape(32.dp), ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f), spotColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f)).shadow(6.dp, RoundedCornerShape(32.dp), ambientColor = animatedAccentVibrant.copy(alpha = artworkGlow), spotColor = animatedAccentVibrant.copy(alpha = artworkGlow)), 32.dp, extractPalette = true, onPalette = { palette = it })
+                            Artwork(track, Modifier.widthIn(max = 320.dp).align(Alignment.CenterHorizontally).aspectRatio(1f).graphicsLayer { translationX = horizontalOffset; scaleX = artworkScale; scaleY = artworkScale }.border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(32.dp)).shadow(artworkShadow, RoundedCornerShape(32.dp), ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f), spotColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f)).shadow(6.dp, RoundedCornerShape(32.dp), ambientColor = animatedArtworkGlow.copy(alpha = artworkGlow), spotColor = animatedArtworkGlow.copy(alpha = artworkGlow)), 32.dp, extractPalette = true, onPalette = { palette = it })
                         }
-                        PlayerDetails(track, state, scrub, duration, onToggle, onPrevious, onNext, onSeek, onSeeking, { scrub = it }, onSubTap, onSubLongPress, onTimer, onQueue, onFavorite, onArtist, animatedButtonControl, animatedAccentVibrant, animatedButtonSecondary, wide = true, Modifier.weight(1f))
+                        PlayerDetails(track, state, scrub, duration, onToggle, onPrevious, onNext, onSeek, onSeeking, { scrub = it }, onSubTap, onSubLongPress, onTimer, onQueue, onFavorite, onArtist, animatedButtonControl, animatedAccentVibrant, animatedButtonShuffle, animatedButtonRepeat, animatedScrubberColor, wide = true, Modifier.weight(1f))
                     }
                 } else {
                     Column(swipeModifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         ArtistHeader(track, state, animatedTextTrackInfo, Modifier.fillMaxWidth().padding(top = 4.dp), alignEnd = true, onArtist = onArtist, artistTranslationX = horizontalOffset)
                         Spacer(Modifier.height(28.dp))
-                        Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f).graphicsLayer { translationX = horizontalOffset; scaleX = artworkScale; scaleY = artworkScale }.border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(36.dp)).shadow(artworkShadow, RoundedCornerShape(36.dp), ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f), spotColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f)).shadow(6.dp, RoundedCornerShape(36.dp), ambientColor = animatedAccentVibrant.copy(alpha = artworkGlow), spotColor = animatedAccentVibrant.copy(alpha = artworkGlow)), 36.dp, extractPalette = true, onPalette = { palette = it })
+                        Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f).graphicsLayer { translationX = horizontalOffset; scaleX = artworkScale; scaleY = artworkScale }.border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(36.dp)).shadow(artworkShadow, RoundedCornerShape(36.dp), ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f), spotColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f)).shadow(6.dp, RoundedCornerShape(36.dp), ambientColor = animatedArtworkGlow.copy(alpha = artworkGlow), spotColor = animatedArtworkGlow.copy(alpha = artworkGlow)), 36.dp, extractPalette = true, onPalette = { palette = it })
                     }
                     Spacer(Modifier.height(6.dp))
                     Spacer(Modifier.weight(1f))
-                    PlayerDetails(track, state, scrub, duration, onToggle, onPrevious, onNext, onSeek, onSeeking, { scrub = it }, onSubTap, onSubLongPress, onTimer, onQueue, onFavorite, onArtist, animatedButtonControl, animatedAccentVibrant, animatedButtonSecondary, wide = false, Modifier.fillMaxWidth())
+                    PlayerDetails(track, state, scrub, duration, onToggle, onPrevious, onNext, onSeek, onSeeking, { scrub = it }, onSubTap, onSubLongPress, onTimer, onQueue, onFavorite, onArtist, animatedButtonControl, animatedAccentVibrant, animatedButtonShuffle, animatedButtonRepeat, animatedScrubberColor, wide = false, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -895,7 +898,9 @@ private fun PlayerDetails(
     onArtist: (String) -> Unit,
     buttonControl: Color,
     accentVibrant: Color,
-    buttonSecondary: Color,
+    buttonShuffle: Color,
+    buttonRepeat: Color,
+    scrubberColor: Color,
     wide: Boolean,
     modifier: Modifier,
 ) {
@@ -947,16 +952,16 @@ private fun PlayerDetails(
             PlayerMiddleSection(
                 scrub = scrub,
                 duration = duration,
-                accent = accentVibrant,
+                accent = scrubberColor,
                 onSeek = onSeek,
                 onSeeking = onSeeking,
                 onScrubChange = onScrubChange,
                 enabled = track != null,
             )
         } else {
-            PlayerScrubber(scrub, duration, accentVibrant, onSeek, onSeeking, onScrubChange, track != null)
+            PlayerScrubber(scrub, duration, scrubberColor, onSeek, onSeeking, onScrubChange, track != null)
         }
-        ExpressiveControlGrid(state, onToggle, onPrevious, onNext, onFavorite, onQueue, onSubTap, onSubLongPress, buttonControl, accentVibrant, buttonSecondary, wide)
+        ExpressiveControlGrid(state, onToggle, onPrevious, onNext, onFavorite, onQueue, onSubTap, onSubLongPress, buttonControl, accentVibrant, buttonShuffle, buttonRepeat, wide)
     }
 }
 
@@ -1068,7 +1073,8 @@ private fun ExpressiveControlGrid(
     onSubLongPress: () -> Unit,
     buttonControl: Color,
     accentVibrant: Color,
-    buttonSecondary: Color,
+    buttonShuffle: Color,
+    buttonRepeat: Color,
     wide: Boolean,
 ) {
     val sideWidth = if (wide) 120.dp else 96.dp
@@ -1077,11 +1083,12 @@ private fun ExpressiveControlGrid(
     val playColorShadow = if (state.isPlaying) 0.dp else 10.dp
     val favPlaylistName = stringResource(R.string.default_favorites_playlist)
     val favDesc = if (state.isFavorite) stringResource(R.string.cd_remove_favorite, favPlaylistName) else stringResource(R.string.cd_add_favorite, favPlaylistName)
+    val subControlColor = if (state.subControlMode == com.sonar.app.data.SubControlMode.SHUFFLE) buttonShuffle else buttonRepeat
     Row(Modifier.fillMaxWidth().height(if (wide) 190.dp else 154.dp), horizontalArrangement = Arrangement.spacedBy(if (wide) 14.dp else 10.dp)) {
         Column(Modifier.width(sideWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ExpressiveButton(accentVibrant, if (state.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, favDesc, Modifier.weight(1f), Color.White, onFavorite, iconSize = if (wide) 46.dp else 38.dp)
             Row(Modifier.height(44.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DualModeControl(state.subControlMode, state.shuffle, state.repeatMode, buttonSecondary, onSubTap, onSubLongPress, Modifier.weight(1f))
+                DualModeControl(state.subControlMode, state.shuffle, state.repeatMode, subControlColor, onSubTap, onSubLongPress, Modifier.weight(1f))
                 ExpressiveButton(Color.White.copy(alpha = .86f), Icons.Rounded.LibraryMusic, stringResource(R.string.cd_queue), Modifier.weight(1f), Color(0xFF111318), onQueue, corner = 14.dp, iconSize = 22.dp)
             }
         }
