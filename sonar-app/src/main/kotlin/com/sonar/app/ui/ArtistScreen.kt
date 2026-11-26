@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.SideEffect
@@ -53,12 +57,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,8 +127,9 @@ fun ArtistScreen(
     val fallbackTrack = tracks.firstOrNull { !it.artworkPath.isNullOrBlank() } ?: tracks.firstOrNull()
     val heroAsset = ArtistCatalog.heroAssetFor(artist) ?: "artists/$artist.jpg"
     val deezerInfo = deezerState.info
-    val hero = rememberArtistArtwork(heroAsset, fallbackTrack, deezerInfo?.cachedPicturePath)
+    val hero = rememberArtistArtwork(heroAsset, fallbackTrack, deezerInfo?.cachedPicturePath, includeBlur = true)
     val palette = hero.palette
+    val animatedBg by animateColorAsState(palette.background, tween(400, easing = ExpressiveEasing), label = "artistBg")
     val sectionTitle = stringResource(R.string.artist_tracks_on_device)
     val groups = artistTrackGroups(artist, tracks, sectionTitle)
 
@@ -150,17 +162,17 @@ fun ArtistScreen(
     SideEffect {
         window?.let {
             it.statusBarColor = android.graphics.Color.TRANSPARENT
-            it.navigationBarColor = palette.background.toArgb()
-            if (Build.VERSION.SDK_INT >= 28) it.navigationBarDividerColor = palette.background.toArgb()
+            it.navigationBarColor = animatedBg.toArgb()
+            if (Build.VERSION.SDK_INT >= 28) it.navigationBarDividerColor = animatedBg.toArgb()
             WindowCompat.getInsetsController(it, view).apply {
                 isAppearanceLightStatusBars = false
-                isAppearanceLightNavigationBars = true
+                isAppearanceLightNavigationBars = false
             }
         }
     }
 
     Scaffold(
-        containerColor = palette.background,
+        containerColor = animatedBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
         BoxWithConstraints(
@@ -187,6 +199,7 @@ fun ArtistScreen(
                     artist = artist,
                     hero = hero,
                     palette = palette,
+                    backgroundColor = animatedBg,
                     groups = groups,
                     deezerInfo = deezerInfo,
                     context = context,
@@ -199,6 +212,7 @@ fun ArtistScreen(
                     artist = artist,
                     hero = hero,
                     palette = palette,
+                    backgroundColor = animatedBg,
                     groups = groups,
                     deezerInfo = deezerInfo,
                     context = context,
@@ -216,6 +230,7 @@ private fun ArtistPortraitGrid(
     artist: String,
     hero: ArtistArtwork,
     palette: ArtistPalette,
+    backgroundColor: Color,
     groups: List<ArtistTrackGroup>,
     deezerInfo: DeezerArtistInfo?,
     context: Context,
@@ -228,15 +243,14 @@ private fun ArtistPortraitGrid(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            ArtistHeroCard(artist, hero, onBack, ArtistHeroShape)
-        }
-        item {
-            ArtistStatsPill(
-                palette = palette,
+            ArtistPortraitHeroHeader(
                 artist = artist,
+                hero = hero,
+                palette = palette,
+                backgroundColor = backgroundColor,
                 info = deezerInfo,
                 context = context,
-                modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp),
+                onBack = onBack,
             )
         }
         groups.forEachIndexed { groupIndex, group ->
@@ -278,6 +292,7 @@ private fun ArtistPortraitList(
     artist: String,
     hero: ArtistArtwork,
     palette: ArtistPalette,
+    backgroundColor: Color,
     groups: List<ArtistTrackGroup>,
     deezerInfo: DeezerArtistInfo?,
     context: Context,
@@ -290,15 +305,14 @@ private fun ArtistPortraitList(
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         item {
-            ArtistHeroCard(artist, hero, onBack, ArtistHeroShape)
-        }
-        item {
-            ArtistStatsPill(
-                palette = palette,
+            ArtistPortraitHeroHeader(
                 artist = artist,
+                hero = hero,
+                palette = palette,
+                backgroundColor = backgroundColor,
                 info = deezerInfo,
                 context = context,
-                modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp),
+                onBack = onBack,
             )
         }
         groups.forEachIndexed { groupIndex, group ->
@@ -403,6 +417,142 @@ private fun ArtistExpandedLayout(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistPortraitHeroHeader(
+    artist: String,
+    hero: ArtistArtwork,
+    palette: ArtistPalette,
+    backgroundColor: Color,
+    info: DeezerArtistInfo?,
+    context: Context,
+    onBack: () -> Unit,
+) {
+    var heroCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var heroHeightPx by remember { mutableFloatStateOf(0f) }
+    var titleTopPx by remember { mutableFloatStateOf(0f) }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val heroHeight = maxWidth * 1.20f
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = heroHeight)
+                .background(backgroundColor)
+                .onGloballyPositioned { coords ->
+                    heroCoords = coords
+                    heroHeightPx = coords.size.height.toFloat()
+                },
+        ) {
+            val startFrac = if (heroHeightPx > 0f && titleTopPx > 0f) {
+                (titleTopPx / heroHeightPx).coerceIn(0.45f, 0.92f)
+            } else {
+                0.78f
+            }
+            val span = (1f - startFrac).coerceAtLeast(0.05f)
+
+            if (hero.bitmap != null) {
+                // Sharp artwork extending down to the bottom edge of ArtistStatsPill (120% height)
+                Image(
+                    bitmap = hero.bitmap.asImageBitmap(),
+                    contentDescription = stringResource(R.string.artist_cd_artwork, artist),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+
+                // Progressive exponential Gaussian blur from the top edge of ARTIST TITLE to 100% at bottom
+                val blurred = hero.blurredBitmap ?: hero.bitmap
+                Image(
+                    bitmap = blurred.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    startFrac to Color.Transparent,
+                                    (startFrac + 0.20f * span) to Color.Black.copy(alpha = 0.04f),
+                                    (startFrac + 0.38f * span) to Color.Black.copy(alpha = 0.11f),
+                                    (startFrac + 0.56f * span) to Color.Black.copy(alpha = 0.23f),
+                                    (startFrac + 0.72f * span) to Color.Black.copy(alpha = 0.42f),
+                                    (startFrac + 0.86f * span) to Color.Black.copy(alpha = 0.68f),
+                                    1f to Color.Black,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                )
+            }
+
+            // Dissolve blurred lower zone seamlessly into screen background + support title readability
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            (startFrac - 0.05f).coerceAtLeast(0f) to Color.Transparent,
+                            (startFrac + 0.14f * span) to backgroundColor.copy(alpha = 0.28f),
+                            (startFrac + 0.36f * span) to backgroundColor.copy(alpha = 0.52f),
+                            (startFrac + 0.60f * span) to backgroundColor.copy(alpha = 0.78f),
+                            (startFrac + 0.82f * span) to backgroundColor.copy(alpha = 0.94f),
+                            1f to backgroundColor,
+                        ),
+                    ),
+            )
+
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(8.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.btn_back), tint = Color.White)
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                Text(
+                    text = artist.uppercase(),
+                    color = Color.White,
+                    fontFamily = displayFontFor(artist),
+                    fontSize = 19.2.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.5.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .onGloballyPositioned { titleCoords ->
+                            heroCoords?.let { root ->
+                                if (root.isAttached && titleCoords.isAttached) {
+                                    titleTopPx = root.localPositionOf(titleCoords, Offset.Zero).y
+                                }
+                            }
+                        },
+                    textAlign = TextAlign.End,
+                )
+                Spacer(Modifier.height(14.dp))
+                ArtistStatsPill(
+                    palette = palette,
+                    artist = artist,
+                    info = info,
+                    context = context,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -549,7 +699,7 @@ private fun ArtistSectionHeader(
     ) {
         Text(
             text = title,
-            color = Color.Black.copy(alpha = .65f),
+            color = Color.White.copy(alpha = .85f),
             fontFamily = RubikFont,
             fontSize = 14.1.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -561,7 +711,7 @@ private fun ArtistSectionHeader(
                 grid = grid,
                 onGrid = { if (!grid) onToggleGrid() },
                 onList = { if (grid) onToggleGrid() },
-                darkContent = true,
+                darkContent = false,
             )
         }
     }

@@ -63,6 +63,13 @@ data class QuantizedSlot(
     val l: Float,
 )
 
+data class ExtractedIttenPalette(
+    val theme: SonarThemePalette,
+    val baseHueRgb: Float,
+    val baseSat: Float,
+    val isMonochrome: Boolean,
+)
+
 object SonarPaletteCache {
     private const val BITMAP_CACHE_SIZE = 32
     private const val PALETTE_CACHE_SIZE = 50
@@ -167,7 +174,10 @@ fun rememberAssetArtwork(path: String): LoadedArtwork {
  *      * Shuffle (buttonShuffle): H_ryb - 30° (moderate saturation)
  *      * Repeat (buttonRepeat): H_ryb + 30° (moderate saturation)
  */
-fun extractArtworkPalette(bitmap: Bitmap): SonarThemePalette {
+fun extractArtworkPalette(bitmap: Bitmap): SonarThemePalette =
+    extractIttenPaletteDetails(bitmap).theme
+
+fun extractIttenPaletteDetails(bitmap: Bitmap): ExtractedIttenPalette {
     // STAGE 1: IMAGE INGESTION & GEOMETRY
     // 1.1 Bit Depth Guard: Ensure Software ARGB_8888 Bitmap
     val softwareBitmap = if (bitmap.config == Bitmap.Config.HARDWARE) {
@@ -200,7 +210,7 @@ fun extractArtworkPalette(bitmap: Bitmap): SonarThemePalette {
     val pixels = IntArray(croppedW * croppedH)
     cropped.getPixels(pixels, 0, croppedW, 0, 0, croppedW, croppedH)
 
-    return extractPaletteFromPixels(pixels, mutateInPlace = true)
+    return extractIttenPaletteDetailsFromPixels(pixels, mutateInPlace = true)
 }
 
 private class MedianCutBox(
@@ -329,17 +339,26 @@ fun medianCutQuantize(
 fun extractPaletteFromPixels(
     pixels: IntArray,
     mutateInPlace: Boolean = false,
-): SonarThemePalette {
-    if (pixels.isEmpty()) return neutralMonochromeTheme()
+): SonarThemePalette = extractIttenPaletteDetailsFromPixels(pixels, mutateInPlace).theme
+
+fun extractIttenPaletteDetailsFromPixels(
+    pixels: IntArray,
+    mutateInPlace: Boolean = false,
+): ExtractedIttenPalette {
+    if (pixels.isEmpty()) {
+        return ExtractedIttenPalette(neutralMonochromeTheme(), 220f, 0.08f, isMonochrome = true)
+    }
 
     // STAGE 2: QUANTIZATION (24-INDEX CLUT)
     val slots = medianCutQuantize(pixels, targetBins = 24, mutateInPlace = mutateInPlace)
-    if (slots.isEmpty()) return neutralMonochromeTheme()
+    if (slots.isEmpty()) {
+        return ExtractedIttenPalette(neutralMonochromeTheme(), 220f, 0.08f, isMonochrome = true)
+    }
 
     // Monochrome check: If artwork is pure grayscale (max S < 0.08), return neutral slate theme
     val maxSat = slots.maxOfOrNull { it.s } ?: 0f
     if (maxSat < 0.08f) {
-        return neutralMonochromeTheme()
+        return ExtractedIttenPalette(neutralMonochromeTheme(), 220f, 0.08f, isMonochrome = true)
     }
 
     // STAGE 3: NOISE FILTERING & KEY BASE HUE SELECTION
@@ -356,7 +375,7 @@ fun extractPaletteFromPixels(
         val chromaBoost = slot.s * slot.s + 0.04f
         val lightnessBalance = 1f - abs(slot.l - 0.5f) * 0.55f
         areaRatio * chromaBoost * lightnessBalance
-    } ?: return neutralMonochromeTheme()
+    } ?: return ExtractedIttenPalette(neutralMonochromeTheme(), 220f, 0.08f, isMonochrome = true)
 
     val baseHueRgb = baseSlot.h
     val baseSat = baseSlot.s
@@ -435,7 +454,7 @@ fun extractPaletteFromPixels(
         targetValueHsv = 0.68f,
     )
 
-    return SonarThemePalette(
+    val theme = SonarThemePalette(
         backgroundSurface = bgSurface,
         surfaceContainer = surfaceContainer,
         buttonControl = buttonNextPrev,
@@ -451,6 +470,12 @@ fun extractPaletteFromPixels(
         controlPlayPausePill = Color.White,
         controlPlayPauseIcon = Color(0xFF111318),
         controlInactive = Color.White.copy(alpha = 0.15f),
+    )
+    return ExtractedIttenPalette(
+        theme = theme,
+        baseHueRgb = baseHueRgb,
+        baseSat = baseSat,
+        isMonochrome = false,
     )
 }
 

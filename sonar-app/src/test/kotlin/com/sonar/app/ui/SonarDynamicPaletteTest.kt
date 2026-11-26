@@ -260,4 +260,36 @@ class SonarDynamicPaletteTest {
         assertTrue("Extracted hue should be blue (~215 deg), was ${bgHsl[0]}", bgHsl[0] in 190f..235f)
         assertTrue("Extracted saturation must be >= 0.15, was ${bgHsl[1]}", bgHsl[1] >= 0.15f)
     }
+
+    @Test
+    fun testArtistPaletteUsesDarkIttenBackgroundAndShufflePastelDeezer() {
+        val total = 24 * 24
+        // Warm peach/terracotta tone matching #E6CBBC hue (~21.5 deg)
+        val warmPixel = (0xFF shl 24) or (200 shl 16) or (120 shl 8) or 80
+        val pixels = IntArray(total) { warmPixel }
+
+        val theme = extractPaletteFromPixels(pixels)
+        val artistPalette = extractArtistPaletteFromPixels(pixels)
+
+        val bgHsl = colorHsl(artistPalette.background)
+        assertEquals("Artist background should keep dark L ~ 0.34", 0.34f, bgHsl[2], 0.03f)
+        assertTrue("Artist background should share base hue (~21 deg), was ${bgHsl[0]}", bgHsl[0] in 15f..30f)
+        assertEquals("Artist Deezer button should match Itten Pastel Shuffle color", theme.buttonShuffle, artistPalette.deezer)
+    }
+
+    @Test
+    fun testBoxBlurPixelsSmoothsHardEdge() {
+        val w = 24
+        val h = 24
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            if (x < w / 2) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+
+        boxBlurPixels(pixels, w, h, radius = 4)
+
+        val midLeft = (pixels[12 * w + 11] ushr 16) and 0xFF
+        val midRight = (pixels[12 * w + 12] ushr 16) and 0xFF
+        assertTrue("Hard edge should smooth across center (left=$midLeft, right=$midRight)", midLeft in 60..195 && midRight in 60..195)
+    }
 }
