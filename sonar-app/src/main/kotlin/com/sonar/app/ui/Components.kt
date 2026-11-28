@@ -209,22 +209,25 @@ fun TrackRow(
             .semantics { contentDescription = rowContentDesc },
     ) {
         Row(
-            modifier = Modifier.padding(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 10.dp),
+            modifier = Modifier.padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Artwork(track, Modifier.size(65.dp), 14.dp)
             Spacer(Modifier.width(13.dp))
-            Column(Modifier.weight(1f)) {
-                Text(track.title, fontFamily = RubikFont, fontWeight = FontWeight.ExtraBold, fontSize = 15.7.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(track.title, fontFamily = RubikFont, fontWeight = FontWeight.ExtraBold, fontSize = 15.7.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     text = track.artist,
                     color = if (selected) SonarGreen else SonarMuted,
+                    fontSize = 13.5.sp,
+                    lineHeight = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable(onClick = onArtistClick),
                 )
-                Text(trackMeta(track), color = Color.White.copy(alpha = .45f), fontSize = 9.3.sp, letterSpacing = .8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(trackMeta(track), color = Color.White.copy(alpha = .45f), fontSize = 9.3.sp, lineHeight = 12.sp, letterSpacing = .8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            Spacer(Modifier.width(10.dp))
             Surface(color = Color.White.copy(alpha = .1f), shape = androidx.compose.foundation.shape.CircleShape, modifier = Modifier.size(36.dp).clickable(onClick = onClick)) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = playContentDesc, tint = Color.White, modifier = Modifier.size(22.dp))

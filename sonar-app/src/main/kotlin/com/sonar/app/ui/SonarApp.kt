@@ -526,9 +526,9 @@ private fun LibraryScreen(
                     painter = painterResource(R.drawable.ic_sonar),
                     contentDescription = "SONAR logo",
                     tint = Color.White,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(29.2.dp),
                 )
-                Text("SONAR", color = Color.White, fontFamily = SonarLogoFont, fontSize = 35.2.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp, modifier = Modifier.weight(1f).padding(start = 14.dp))
+                Text("SONAR", color = Color.White, fontFamily = SonarLogoFont, fontSize = 31.3.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp, modifier = Modifier.weight(1f).padding(start = 14.dp))
                 IconButton(onClick = { searchOpen = !searchOpen }, modifier = Modifier.size(40.dp)) {
                     Icon(if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search, stringResource(if (searchOpen) R.string.search_close else R.string.search_open), tint = Color.White, modifier = Modifier.size(25.dp))
                 }
@@ -1449,7 +1449,7 @@ private fun AboutScreen(
         ) {
             Header(
                 title = stringResource(R.string.about_title),
-                subtitle = stringResource(R.string.about_subtitle),
+                subtitle = null,
                 leading = { IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, stringResource(R.string.btn_back)) } },
                 actions = {},
             )
