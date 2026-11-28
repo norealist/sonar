@@ -142,10 +142,8 @@ fun ArtistScreen(
         val previousLightStatusBars = controller.isAppearanceLightStatusBars
         val previousNavigationBarContrast = if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced else null
         val previousNavigationBarDividerColor = if (Build.VERSION.SDK_INT >= 28) window.navigationBarDividerColor else null
-        WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         onDispose {
-            WindowCompat.setDecorFitsSystemWindows(window, true)
             window.navigationBarColor = previousNavigationBarColor
             window.statusBarColor = previousStatusBarColor
             if (Build.VERSION.SDK_INT >= 29 && previousNavigationBarContrast != null) {

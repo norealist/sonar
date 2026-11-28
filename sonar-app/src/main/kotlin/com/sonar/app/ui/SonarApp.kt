@@ -17,13 +17,18 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
@@ -128,10 +133,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
@@ -233,16 +241,22 @@ fun SonarApp(
         appError?.let { snackbar.showSnackbar(it) }
     }
 
-    Surface(color = SonarBackground, modifier = Modifier.fillMaxSize()) {
+    Surface(color = SonarElevated, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
             Scaffold(
                 containerColor = Color.Transparent,
-                snackbarHost = { SnackbarHost(snackbar) },
-            ) { padding ->
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbar,
+                        modifier = Modifier.navigationBarsPadding(),
+                    )
+                },
+            ) { _ ->
                 NavHost(
                     navController = nav,
                     startDestination = AppScreen.LIBRARY.route,
-                    modifier = Modifier.padding(padding),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                 composable(AppScreen.LIBRARY.route) {
                     LibraryScreen(
@@ -251,6 +265,7 @@ fun SonarApp(
                         columns = settings.gridColumns,
                         sortMode = settings.sortMode,
                         importing = importing,
+                        hasMiniPlayer = miniTrack != null,
                         onImport = onPickAudio,
                         onSettings = { viewModel.navigate(AppScreen.SETTINGS) },
                         onToggleGrid = { viewModel.settings.update { it.copy(libraryGrid = !it.libraryGrid) } },
@@ -348,7 +363,7 @@ fun SonarApp(
                     .align(Alignment.BottomCenter)
                     .zIndex(30f)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    .padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
             ) {
                 miniTrack?.let { track ->
                     MiniPlayer(
@@ -411,25 +426,24 @@ private fun MiniPlayer(
     )
     Surface(
         color = surfaceColor,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = .16f)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .shadow(12.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black.copy(alpha = .35f), spotColor = Color.Black.copy(alpha = .45f))
+            .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = .35f), spotColor = Color.Black.copy(alpha = .45f))
             .clickable(onClick = onOpen),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(8.dp),
+            Modifier.fillMaxWidth().padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Artwork(track, Modifier.size(48.dp), 12.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(track.title, color = Color.White, fontFamily = displayFontFor(track.title), fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = Color.White.copy(alpha = .7f), fontFamily = PlayerBodyFont, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Artwork(track, Modifier.size(60.dp), 14.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
+                Text(track.title, color = Color.White, fontFamily = displayFontFor(track.title), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = Color.White.copy(alpha = .7f), fontFamily = PlayerBodyFont, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = onToggle, modifier = Modifier.size(42.dp)) {
-                Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(R.string.cd_play_or_pause), tint = Color.White, modifier = Modifier.size(26.dp))
+            IconButton(onClick = onToggle, modifier = Modifier.size(46.dp)) {
+                Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(R.string.cd_play_or_pause), tint = Color.White, modifier = Modifier.size(30.dp))
             }
         }
     }
@@ -455,6 +469,7 @@ private fun LibraryScreen(
     columns: Int,
     sortMode: LibrarySortMode,
     importing: Boolean,
+    hasMiniPlayer: Boolean,
     onImport: () -> Unit,
     onSettings: () -> Unit,
     onToggleGrid: () -> Unit,
@@ -479,10 +494,20 @@ private fun LibraryScreen(
         }
     }
     val displayTracks = filteredTracks.sortedWithMode(sortMode)
-    Scaffold(containerColor = SonarElevated) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val listBottomPadding = navBottomPadding + if (hasMiniPlayer) 108.dp else 18.dp
+    Scaffold(
+        containerColor = SonarElevated,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { _ ->
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(horizontal = 18.dp),
+            ) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     painter = painterResource(R.drawable.ic_sonar),
                     contentDescription = "SONAR logo",
@@ -575,39 +600,66 @@ private fun LibraryScreen(
                     Text(stringResource(R.string.search_empty_subtitle), color = SonarMuted, fontSize = 13.sp)
                 }
             } else {
-                if (grid) {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(columns),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (sortMode == LibrarySortMode.ARTIST_ASC || sortMode == LibrarySortMode.ARTIST_DESC) displayTracks.groupBy { it.artist }.forEach { (artist, artistTracks) ->
-                            item(span = { GridItemSpan(maxLineSpan) }, key = "artist-$artist") { ArtistDivider(artist) }
-                            items(artistTracks, key = { it.id }) { track ->
-                                TrackGridCard(track, onClick = { onTrack(track, displayTracks) })
-                            }
-                        } else {
-                            items(displayTracks, key = { it.id }) { track ->
-                                TrackGridCard(track, onClick = { onTrack(track, displayTracks) })
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val fadePx = 18.dp.toPx()
+                            val topStop = (fadePx / size.height).coerceIn(0.01f, 0.25f)
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    topStop to Color.Black,
+                                    1f to Color.Black,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                ) {
+                    if (grid) {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(columns),
+                            contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            if (sortMode == LibrarySortMode.ARTIST_ASC || sortMode == LibrarySortMode.ARTIST_DESC) displayTracks.groupBy { it.artist }.forEach { (artist, artistTracks) ->
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "artist-$artist") { ArtistDivider(artist) }
+                                items(artistTracks, key = { it.id }) { track ->
+                                    TrackGridCard(track, onClick = { onTrack(track, displayTracks) })
+                                }
+                            } else {
+                                items(displayTracks, key = { it.id }) { track ->
+                                    TrackGridCard(track, onClick = { onTrack(track, displayTracks) })
+                                }
                             }
                         }
-                    }
-                } else {
-                    LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (sortMode == LibrarySortMode.ARTIST_ASC || sortMode == LibrarySortMode.ARTIST_DESC) displayTracks.groupBy { it.artist }.forEach { (artist, artistTracks) ->
-                            item(key = "artist-$artist") { ArtistDivider(artist) }
-                            items(artistTracks, key = { it.id }) { track ->
-                                TrackRow(
-                                    track = track,
-                                    selected = false,
-                                    onClick = { onTrack(track, displayTracks) },
-                                    onArtistClick = { onArtist(track.artist) },
-                                )
-                            }
-                        } else {
-                            items(displayTracks, key = { it.id }) { track ->
-                                TrackRow(track, false, { onTrack(track, displayTracks) }, { onArtist(track.artist) })
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            if (sortMode == LibrarySortMode.ARTIST_ASC || sortMode == LibrarySortMode.ARTIST_DESC) displayTracks.groupBy { it.artist }.forEach { (artist, artistTracks) ->
+                                item(key = "artist-$artist") { ArtistDivider(artist) }
+                                items(artistTracks, key = { it.id }) { track ->
+                                    TrackRow(
+                                        track = track,
+                                        selected = false,
+                                        onClick = { onTrack(track, displayTracks) },
+                                        onArtistClick = { onArtist(track.artist) },
+                                    )
+                                }
+                            } else {
+                                items(displayTracks, key = { it.id }) { track ->
+                                    TrackRow(track, false, { onTrack(track, displayTracks) }, { onArtist(track.artist) })
+                                }
                             }
                         }
                     }
@@ -620,7 +672,8 @@ private fun LibraryScreen(
                 exit = slideOutVertically(animationSpec = tween(180, easing = ExpressiveEasing)) { -it } + fadeOut(animationSpec = tween(120)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 72.dp, end = 18.dp),
+                    .statusBarsPadding()
+                    .padding(top = 74.dp, end = 18.dp),
             ) {
                 SortMenu(
                     selected = sortMode,
@@ -687,7 +740,7 @@ private fun TrackGridCard(track: Track, onClick: () -> Unit) {
 @Composable
 private fun Header(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     leading: @Composable () -> Unit,
     actions: @Composable () -> Unit,
 ) {
@@ -698,8 +751,10 @@ private fun Header(
         leading()
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-            Text(subtitle, color = SonarMuted, fontSize = 10.sp, letterSpacing = 1.3.sp)
+            Text(title, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = SonarMuted, fontSize = 10.sp, letterSpacing = 1.3.sp)
+            }
         }
         actions()
     }
@@ -938,7 +993,7 @@ private fun PlayerDetails(
                     transitionSpec = { (fadeIn(tween(180)) + scaleIn(initialScale = .96f, animationSpec = tween(180))) togetherWith (fadeOut(tween(140)) + scaleOut(targetScale = .96f, animationSpec = tween(140))) },
                     label = "trackTitleTransition",
                 ) { title ->
-                    Text(title, fontSize = titleSize, fontFamily = displayFontFor(title), fontWeight = FontWeight.ExtraBold, lineHeight = 22.9.sp, letterSpacing = displayTrackTitleSpacing(title), maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+                    Text(title, color = Color.White, fontSize = titleSize, fontFamily = displayFontFor(title), fontWeight = FontWeight.ExtraBold, lineHeight = 22.9.sp, letterSpacing = displayTrackTitleSpacing(title), maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onTimer).padding(horizontal = 8.dp, vertical = 3.dp)) {
@@ -1129,10 +1184,11 @@ private fun SettingsScreen(
                 .padding(horizontal = 20.dp),
         ) {
             Header(
-                stringResource(R.string.settings_title),
-                stringResource(R.string.settings_subtitle_audio_session),
-                { IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, stringResource(R.string.btn_back)) } },
-            ) {}
+                title = stringResource(R.string.settings_title),
+                subtitle = null,
+                leading = { IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, stringResource(R.string.btn_back)) } },
+                actions = {},
+            )
             SettingSwitch(
                 stringResource(R.string.setting_high_res_title),
                 stringResource(R.string.setting_high_res_desc),
