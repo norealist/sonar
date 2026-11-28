@@ -292,4 +292,28 @@ class SonarDynamicPaletteTest {
         val midRight = (pixels[12 * w + 12] ushr 16) and 0xFF
         assertTrue("Hard edge should smooth across center (left=$midLeft, right=$midRight)", midLeft in 60..195 && midRight in 60..195)
     }
+
+    @Test
+    fun testPlayerWindowIndicesForwardAndBackward() {
+        // Forward from index 5 in 10-track queue: [0, +1, -1, -2] -> [5, 6, 4, 3]
+        assertEquals(
+            listOf(5, 6, 4, 3),
+            resolvePlayerWindowIndices(queueSize = 10, currentIndex = 5, forward = true),
+        )
+        // Backward from index 5 in 10-track queue: [0, -1, +1, +2] -> [5, 4, 6, 7]
+        assertEquals(
+            listOf(5, 4, 6, 7),
+            resolvePlayerWindowIndices(queueSize = 10, currentIndex = 5, forward = false),
+        )
+        // Wrap-around at index 0 forward -> [0, 1, 9, 8]
+        assertEquals(
+            listOf(0, 1, 9, 8),
+            resolvePlayerWindowIndices(queueSize = 10, currentIndex = 0, forward = true),
+        )
+        // Small 2-track queue deduplicates cleanly
+        assertEquals(
+            listOf(1, 0),
+            resolvePlayerWindowIndices(queueSize = 2, currentIndex = 1, forward = true),
+        )
+    }
 }

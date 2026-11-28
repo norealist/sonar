@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import com.sonar.app.ui.persistTrackArtworkBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -38,12 +39,13 @@ class MediaMetadataRepository(context: Context) : MetadataRepository {
             val album = retriever.metadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: "Unknown album"
             val duration = retriever.metadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
+            val cachedArtworkPath = persistTrackArtworkBytes(appContext, uri.toString(), retriever.embeddedPicture)
             ExtractedMetadata(
                 title = title,
                 artist = artist,
                 album = album,
                 durationMs = duration,
-                artworkPath = null,
+                artworkPath = cachedArtworkPath,
                 codec = retriever.metadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
                     ?.substringAfterLast('/')?.uppercase(),
                 bitrateKbps = retriever.metadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()?.div(1000),

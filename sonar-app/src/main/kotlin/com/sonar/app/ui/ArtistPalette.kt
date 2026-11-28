@@ -3,6 +3,7 @@ package com.sonar.app.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +27,7 @@ data class ArtistArtwork(
     val bitmap: Bitmap?,
     val palette: ArtistPalette,
     val blurredBitmap: Bitmap? = null,
+    val tilePalette: ArtistTilePalette? = null,
 )
 
 data class ArtistTilePalette(
@@ -33,22 +35,42 @@ data class ArtistTilePalette(
     val border: Color,
 )
 
+private object ArtistTilePaletteCache {
+    val paletteCache = LruCache<String, ArtistTilePalette>(160)
+    val artworkCache = LruCache<String, ArtistArtwork>(64)
+}
+
 @Composable
 fun rememberArtistArtwork(
     assetPath: String,
     fallbackTrack: Track? = null,
     cachedFilePath: String? = null,
     includeBlur: Boolean = false,
+    includeTilePalette: Boolean = false,
 ): ArtistArtwork {
     val context = LocalContext.current
-    var artwork by remember { mutableStateOf(ArtistArtwork(null, ArtistPalette())) }
-    LaunchedEffect(assetPath, fallbackTrack?.id, cachedFilePath, includeBlur) {
-        artwork = ArtistArtwork(null, ArtistPalette())
-        artwork = cachedFilePath?.let { loadCachedArtistArtwork(it, includeBlur) }
+    val cacheKey = "$assetPath|${fallbackTrack?.id ?: ""}|${cachedFilePath ?: ""}|$includeBlur|$includeTilePalette"
+    val cachedArtwork = remember(cacheKey) { ArtistTilePaletteCache.artworkCache.get(cacheKey) }
+    var artwork by remember(cacheKey) {
+        mutableStateOf(
+            cachedArtwork ?: ArtistArtwork(
+                bitmap = null,
+                palette = ArtistPalette(),
+                tilePalette = if (includeTilePalette) ArtistTilePaletteCache.paletteCache.get(cacheKey) else null,
+            ),
+        )
+    }
+    LaunchedEffect(cacheKey) {
+        if (artwork.bitmap != null) return@LaunchedEffect
+        val loaded = cachedFilePath?.let { loadCachedArtistArtwork(it, includeBlur, includeTilePalette, cacheKey) }
             ?.takeIf { it.bitmap != null }
-            ?: loadArtistArtwork(context, assetPath, includeBlur)
-            .takeIf { it.bitmap != null }
-            ?: loadFallbackArtistArtwork(context, fallbackTrack, includeBlur)
+            ?: loadArtistArtwork(context, assetPath, includeBlur, includeTilePalette, cacheKey)
+                .takeIf { it.bitmap != null }
+            ?: loadFallbackArtistArtwork(context, fallbackTrack, includeBlur, includeTilePalette, cacheKey)
+        if (loaded.bitmap != null) {
+            ArtistTilePaletteCache.artworkCache.put(cacheKey, loaded)
+            artwork = loaded
+        }
     }
     return artwork
 }
@@ -57,35 +79,55 @@ private suspend fun loadArtistArtwork(
     context: Context,
     assetPath: String,
     includeBlur: Boolean,
+    includeTilePalette: Boolean,
+    cacheKey: String,
 ): ArtistArtwork = withContext(Dispatchers.IO) {
     val bitmap = runCatching { context.assets.open(assetPath).use(BitmapFactory::decodeStream) }.getOrNull()
-    buildArtistArtwork(bitmap, includeBlur)
+    buildArtistArtwork(bitmap, includeBlur, includeTilePalette, cacheKey)
 }
 
 private suspend fun loadCachedArtistArtwork(
     path: String,
     includeBlur: Boolean,
+    includeTilePalette: Boolean,
+    cacheKey: String,
 ): ArtistArtwork = withContext(Dispatchers.IO) {
     val bitmap = runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
-    buildArtistArtwork(bitmap, includeBlur)
+    buildArtistArtwork(bitmap, includeBlur, includeTilePalette, cacheKey)
 }
 
 private suspend fun loadFallbackArtistArtwork(
     context: Context,
     track: Track?,
     includeBlur: Boolean,
+    includeTilePalette: Boolean,
+    cacheKey: String,
 ): ArtistArtwork = withContext(Dispatchers.IO) {
-    val bitmap = track?.let { loadTrackArtwork(context, it, extractPalette = false).bitmap }
-    buildArtistArtwork(bitmap, includeBlur)
+    val maxPx = if (includeTilePalette && !includeBlur) SonarPaletteCache.THUMB_MAX_PX else SonarPaletteCache.PLAYER_MAX_PX
+    val bitmap = track?.let { loadTrackArtwork(context, it, extractPalette = false, maxDimensionPx = maxPx).bitmap }
+    buildArtistArtwork(bitmap, includeBlur, includeTilePalette, cacheKey)
 }
 
-private suspend fun buildArtistArtwork(bitmap: Bitmap?, includeBlur: Boolean): ArtistArtwork {
+private suspend fun buildArtistArtwork(
+    bitmap: Bitmap?,
+    includeBlur: Boolean,
+    includeTilePalette: Boolean,
+    cacheKey: String,
+): ArtistArtwork {
     if (bitmap == null) return ArtistArtwork(null, ArtistPalette())
     return withContext(Dispatchers.Default) {
+        val tilePalette = if (includeTilePalette) {
+            ArtistTilePaletteCache.paletteCache.get(cacheKey) ?: extractArtistTilePalette(bitmap).also {
+                ArtistTilePaletteCache.paletteCache.put(cacheKey, it)
+            }
+        } else {
+            null
+        }
         ArtistArtwork(
             bitmap = bitmap,
-            palette = extractArtistPalette(bitmap),
+            palette = if (includeTilePalette) ArtistPalette() else extractArtistPalette(bitmap),
             blurredBitmap = if (includeBlur) createArtistBlurBitmap(bitmap) else null,
+            tilePalette = tilePalette,
         )
     }
 }

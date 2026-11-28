@@ -15,9 +15,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.sonar.app.data.Track
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.PriorityQueue
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -71,38 +76,244 @@ data class ExtractedIttenPalette(
 )
 
 object SonarPaletteCache {
-    private const val BITMAP_CACHE_SIZE = 32
-    private const val PALETTE_CACHE_SIZE = 50
+    private const val THUMB_CACHE_KB = 32 * 1024 // 32 MB (~120-200 256px thumbnails)
+    private const val FULL_CACHE_KB = 24 * 1024  // 24 MB (sliding 4-track 900px player window)
+    private const val PALETTE_CACHE_SIZE = 160
+    const val THUMB_MAX_PX = 256
+    const val PLAYER_MAX_PX = 900
 
-    val bitmapCache = LruCache<String, Bitmap>(BITMAP_CACHE_SIZE)
+    val thumbBitmapCache = object : LruCache<String, Bitmap>(THUMB_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
+    val fullBitmapCache = object : LruCache<String, Bitmap>(FULL_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
     val paletteCache = LruCache<String, SonarThemePalette>(PALETTE_CACHE_SIZE)
+    // Backward-compatible alias pointing to full cache
+    val bitmapCache: LruCache<String, Bitmap> get() = fullBitmapCache
+
+    fun getBitmap(key: String, maxDimensionPx: Int): Bitmap? =
+        if (maxDimensionPx <= THUMB_MAX_PX) {
+            thumbBitmapCache.get(key) ?: fullBitmapCache.get(key)
+        } else {
+            fullBitmapCache.get(key)
+        }
+
+    fun putBitmap(key: String, maxDimensionPx: Int, bitmap: Bitmap) {
+        if (maxDimensionPx <= THUMB_MAX_PX) {
+            thumbBitmapCache.put(key, bitmap)
+        } else {
+            fullBitmapCache.put(key, bitmap)
+        }
+    }
+
+    fun hasThumbRamBudget(): Boolean = thumbBitmapCache.size() < (THUMB_CACHE_KB * 85) / 100
+
+    fun evictFullBitmapsExcept(keepIds: Set<String>) {
+        val keys = fullBitmapCache.snapshot().keys
+        for (key in keys) {
+            if (key !in keepIds) {
+                fullBitmapCache.remove(key)
+            }
+        }
+    }
+}
+
+private object ArtworkDiskCache {
+    private const val DISK_MAX_PX = 1024
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<File?>>()
+
+    private fun dir(context: Context): File = File(context.applicationContext.cacheDir, "artwork")
+
+    private fun hashKey(trackId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(trackId.toByteArray())
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun imageFileFor(context: Context, trackId: String): File = File(dir(context), "${hashKey(trackId)}.jpg")
+
+    fun noneMarkerFor(context: Context, trackId: String): File = File(dir(context), "${hashKey(trackId)}.none")
+
+    fun existingCachedFile(context: Context, track: Track): File? {
+        track.artworkPath?.let { path ->
+            val file = File(path)
+            if (file.isFile && file.length() > 0L) return file
+        }
+        val cached = imageFileFor(context, track.id)
+        if (cached.isFile && cached.length() > 0L) return cached
+        return null
+    }
+
+    fun saveArtworkBytes(context: Context, trackId: String, pictureBytes: ByteArray?): File? {
+        val cacheDir = dir(context).apply { mkdirs() }
+        val target = imageFileFor(context, trackId)
+        val noneMarker = noneMarkerFor(context, trackId)
+        if (pictureBytes == null || pictureBytes.isEmpty()) {
+            runCatching { noneMarker.createNewFile() }
+            return null
+        }
+
+        val bitmap = decodeSampledByteArray(pictureBytes, DISK_MAX_PX) ?: return null
+        val temp = File(cacheDir, "${target.name}.tmp")
+        return try {
+            FileOutputStream(temp).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            if (noneMarker.exists()) noneMarker.delete()
+            target
+        } catch (_: Throwable) {
+            temp.delete()
+            null
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    suspend fun getOrExtractFile(context: Context, track: Track): File? {
+        existingCachedFile(context, track)?.let { return it }
+        if (noneMarkerFor(context, track.id).exists()) return null
+
+        val created = CompletableDeferred<File?>()
+        val active = inFlight.putIfAbsent(track.id, created)
+        if (active != null) {
+            return active.await()
+        }
+
+        return try {
+            val extracted = withContext(Dispatchers.IO) {
+                existingCachedFile(context, track)?.let { return@withContext it }
+                if (noneMarkerFor(context, track.id).exists()) return@withContext null
+
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context.applicationContext, Uri.parse(track.uri))
+                    saveArtworkBytes(context, track.id, retriever.embeddedPicture)
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }
+            created.complete(extracted)
+            extracted
+        } catch (t: Throwable) {
+            created.complete(null)
+            null
+        } finally {
+            inFlight.remove(track.id, created)
+        }
+    }
+}
+
+fun persistTrackArtworkBytes(context: Context, trackId: String, pictureBytes: ByteArray?): String? =
+    ArtworkDiskCache.saveArtworkBytes(context, trackId, pictureBytes)?.absolutePath
+
+/**
+ * Computes ordered queue indices for the 4-slot player artwork sliding window:
+ * - Forward:  [0, +1, -1, -2] (current, preloaded next, prev, prev-prev)
+ * - Backward: [0, -1, +1, +2] (current, preloaded prev, next, next-next)
+ */
+fun resolvePlayerWindowIndices(
+    queueSize: Int,
+    currentIndex: Int,
+    forward: Boolean,
+): List<Int> {
+    if (queueSize <= 0 || currentIndex !in 0 until queueSize) return emptyList()
+    val offsets = if (forward) intArrayOf(0, 1, -1, -2) else intArrayOf(0, -1, 1, 2)
+    val result = ArrayList<Int>(offsets.size)
+    for (offset in offsets) {
+        val wrapped = ((currentIndex + offset) % queueSize + queueSize) % queueSize
+        if (wrapped !in result) result.add(wrapped)
+    }
+    return result
+}
+
+/**
+ * Warms the disk artwork cache for any track and populates the 256px thumbnail RAM cache
+ * as long as RAM budget allows (preventing large libraries from evicting top items).
+ */
+suspend fun preloadLibraryTrackThumb(context: Context, track: Track) {
+    val file = ArtworkDiskCache.getOrExtractFile(context, track) ?: return
+    if (SonarPaletteCache.thumbBitmapCache.get(track.id) == null && SonarPaletteCache.hasThumbRamBudget()) {
+        withContext(Dispatchers.IO) {
+            decodeSampledFile(file.absolutePath, SonarPaletteCache.THUMB_MAX_PX)?.let { bmp ->
+                SonarPaletteCache.thumbBitmapCache.put(track.id, bmp)
+            }
+        }
+    }
+}
+
+/**
+ * Maintains the 4-slot high-res player artwork window in RAM:
+ * evicts anything outside the window and preloads missing covers + Itten palettes in priority order.
+ */
+suspend fun preloadPlayerWindowArtwork(
+    context: Context,
+    orderedWindowTracks: List<Track>,
+    keepIds: Set<String>,
+) {
+    SonarPaletteCache.evictFullBitmapsExcept(keepIds)
+    for (track in orderedWindowTracks) {
+        val hasBitmap = SonarPaletteCache.fullBitmapCache.get(track.id) != null
+        val hasPalette = SonarPaletteCache.paletteCache.get(track.id) != null
+        if (!hasBitmap || !hasPalette) {
+            loadTrackArtwork(
+                context = context,
+                track = track,
+                extractPalette = true,
+                maxDimensionPx = SonarPaletteCache.PLAYER_MAX_PX,
+            )
+        }
+    }
+}
+
+private fun calculateInSampleSize(width: Int, height: Int, maxDimensionPx: Int): Int {
+    var inSampleSize = 1
+    val maxSide = maxOf(width, height)
+    while (maxSide / (inSampleSize * 2) >= maxDimensionPx) {
+        inSampleSize *= 2
+    }
+    return inSampleSize
+}
+
+private fun decodeSampledFile(path: String, maxDimensionPx: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimensionPx)
+    }
+    return BitmapFactory.decodeFile(path, opts)
+}
+
+private fun decodeSampledByteArray(bytes: ByteArray, maxDimensionPx: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimensionPx)
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
 }
 
 suspend fun loadTrackArtwork(
     context: Context,
     track: Track?,
     extractPalette: Boolean = true,
+    maxDimensionPx: Int = SonarPaletteCache.PLAYER_MAX_PX,
 ): LoadedArtwork = withContext(Dispatchers.IO) {
     val key = track?.id
-    val cachedBitmap = key?.let(SonarPaletteCache.bitmapCache::get)
+    val cachedBitmap = key?.let { SonarPaletteCache.getBitmap(it, maxDimensionPx) }
     val bitmap = cachedBitmap ?: track?.let { currentTrack ->
-        val fromPath = currentTrack.artworkPath?.let(BitmapFactory::decodeFile)
-        if (fromPath != null) return@let fromPath
-
-        runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, Uri.parse(currentTrack.uri))
-                retriever.embeddedPicture?.let { pictureBytes ->
-                    BitmapFactory.decodeByteArray(pictureBytes, 0, pictureBytes.size)
-                }
-            } finally {
-                retriever.release()
-            }
-        }.getOrNull()
+        val cachedFile = ArtworkDiskCache.getOrExtractFile(context, currentTrack)
+        cachedFile?.let { decodeSampledFile(it.absolutePath, maxDimensionPx) }
     }
     if (bitmap != null && key != null && cachedBitmap == null) {
-        SonarPaletteCache.bitmapCache.put(key, bitmap)
+        SonarPaletteCache.putBitmap(key, maxDimensionPx, bitmap)
     }
 
     val cachedPalette = if (extractPalette) key?.let(SonarPaletteCache.paletteCache::get) else null
@@ -125,11 +336,32 @@ suspend fun loadAssetArtwork(context: Context, assetPath: String): LoadedArtwork
 }
 
 @Composable
-fun rememberTrackArtwork(track: Track?, extractPalette: Boolean = true): LoadedArtwork {
+fun rememberTrackArtwork(
+    track: Track?,
+    extractPalette: Boolean = true,
+    maxDimensionPx: Int = SonarPaletteCache.PLAYER_MAX_PX,
+): LoadedArtwork {
     val context = LocalContext.current
-    var artwork by remember(track?.id) { mutableStateOf(LoadedArtwork(null, SonarThemePalette())) }
-    LaunchedEffect(track?.id, extractPalette) {
-        val loaded = loadTrackArtwork(context, track, extractPalette)
+    val trackId = track?.id
+    val syncBitmap = remember(trackId, maxDimensionPx) {
+        trackId?.let { SonarPaletteCache.getBitmap(it, maxDimensionPx) }
+    }
+    val syncPalette = remember(trackId, extractPalette) {
+        if (extractPalette) trackId?.let(SonarPaletteCache.paletteCache::get) else null
+    }
+    val initialLoaded = remember(trackId, extractPalette, maxDimensionPx) {
+        LoadedArtwork(
+            bitmap = syncBitmap,
+            palette = syncPalette ?: SonarThemePalette(),
+            paletteReady = !extractPalette || syncPalette != null,
+        )
+    }
+    var artwork by remember(trackId, extractPalette, maxDimensionPx) { mutableStateOf(initialLoaded) }
+    LaunchedEffect(trackId, extractPalette, maxDimensionPx) {
+        if (artwork.bitmap != null && (!extractPalette || artwork.paletteReady)) {
+            return@LaunchedEffect
+        }
+        val loaded = loadTrackArtwork(context, track, extractPalette, maxDimensionPx)
         if (loaded.bitmap != null) {
             artwork = loaded.copy(
                 palette = if (loaded.paletteReady) loaded.palette else artwork.palette,
@@ -200,15 +432,23 @@ fun extractIttenPaletteDetails(bitmap: Bitmap): ExtractedIttenPalette {
         softwareBitmap
     }
 
-    // 1.3 Micro-Scale: Bilinear resize to exact 24 x 24 resolution (576 total pixels)
-    // Temporarily disabled (kept commented for quick restore) to test palette extraction without downscaling:
-    // val scaled = Bitmap.createScaledBitmap(cropped, 24, 24, true)
-    // val pixels = IntArray(24 * 24)
-    // scaled.getPixels(pixels, 0, 24, 0, 0, 24, 24)
+    // 1.3 Scale cap for palette quantization: 160px max dimension preserves edge details
+    // while keeping memory & CPU ~30x faster than raw 1000px+ bitmaps.
     val croppedW = cropped.width
     val croppedH = cropped.height
-    val pixels = IntArray(croppedW * croppedH)
-    cropped.getPixels(pixels, 0, croppedW, 0, 0, croppedW, croppedH)
+    val maxAnalysisSide = 160
+    val analysisBitmap = if (maxOf(croppedW, croppedH) > maxAnalysisSide) {
+        val scale = maxAnalysisSide.toFloat() / maxOf(croppedW, croppedH).toFloat()
+        val targetW = (croppedW * scale).roundToInt().coerceAtLeast(1)
+        val targetH = (croppedH * scale).roundToInt().coerceAtLeast(1)
+        Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
+    } else {
+        cropped
+    }
+    val w = analysisBitmap.width
+    val h = analysisBitmap.height
+    val pixels = IntArray(w * h)
+    analysisBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
 
     return extractIttenPaletteDetailsFromPixels(pixels, mutateInPlace = true)
 }

@@ -18,10 +18,14 @@ import com.sonar.app.data.SettingsRepository
 import com.sonar.app.data.Sheet
 import com.sonar.app.data.Track
 import com.sonar.app.player.AppPlayerController
+import com.sonar.app.player.PlaybackProgress
 import com.sonar.app.player.PlayerControllerHolder
 import com.sonar.app.player.PlayerUiState
 import com.sonar.app.data.LibrarySortMode
 import com.sonar.app.data.sortedWithMode
+import com.sonar.app.ui.preloadLibraryTrackThumb
+import com.sonar.app.ui.preloadPlayerWindowArtwork
+import com.sonar.app.ui.resolvePlayerWindowIndices
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,8 +33,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
     val library: LibraryRepository = PersistentLibraryRepository.getInstance(application)
@@ -46,28 +53,71 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val mutableLastSelectedTrack = MutableStateFlow<Track?>(null)
     private val mutableDeezerArtist = MutableStateFlow<DeezerArtistState>(DeezerArtistState.Idle)
     private var deezerJob: Job? = null
+    private var libraryPreloadJob: Job? = null
+    private var playerWindowJob: Job? = null
 
     val screen: StateFlow<AppScreen> = mutableScreen.asStateFlow()
     val selectedArtist: StateFlow<String?> = mutableArtist.asStateFlow()
     val isImporting: StateFlow<Boolean> = mutableImporting.asStateFlow()
     val error: StateFlow<String?> = mutableError.asStateFlow()
     val player: StateFlow<PlayerUiState> = controller.state
+    val progress: StateFlow<PlaybackProgress> = controller.progress
     val lastSelectedTrack: StateFlow<Track?> = mutableLastSelectedTrack.asStateFlow()
     val deezerArtist: StateFlow<DeezerArtistState> = mutableDeezerArtist.asStateFlow()
+    private var lastQueuedTracks: List<Track> = emptyList()
 
     init {
         viewModelScope.launch {
-            combine(library.snapshot, settings.settings) { snapshot, currentSettings ->
-                val sorted = snapshot.tracks.sortedWithMode(currentSettings.sortMode)
-                Triple(sorted, snapshot.favoriteTrackIds, currentSettings.selectedTrackId)
-            }.collectLatest { (tracks, favoriteIds, savedSelectedId) ->
-                val activeTrackId = controller.state.value.selectedTrack?.id ?: savedSelectedId
-                controller.setQueue(tracks, activeTrackId)
+            combine(
+                library.snapshot,
+                settings.settings.map { it.sortMode }.distinctUntilChanged(),
+            ) { snapshot, sortMode ->
+                val sorted = withContext(Dispatchers.Default) { snapshot.tracks.sortedWithMode(sortMode) }
+                Pair(sorted, snapshot.favoriteTrackIds)
+            }.collectLatest { (tracks, favoriteIds) ->
+                val activeTrackId = controller.state.value.selectedTrack?.id ?: settings.current.selectedTrackId
+                if (tracks != lastQueuedTracks || controller.state.value.queue.isEmpty()) {
+                    lastQueuedTracks = tracks
+                    controller.setQueue(tracks, activeTrackId)
+                    scheduleLibraryThumbPreload(tracks)
+                }
                 controller.setFavorite(controller.state.value.selectedTrack?.let { it.id in favoriteIds } ?: false)
                 val targetId = controller.state.value.selectedTrack?.id ?: activeTrackId
                 targetId?.let { selectedId ->
                     tracks.firstOrNull { it.id == selectedId }?.let { mutableLastSelectedTrack.value = it }
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                controller.state.map { Triple(it.queue, it.currentIndex, it.selectedTrack?.id) }.distinctUntilChanged(),
+                controller.lastAdvanceForward,
+            ) { (queue, currentIndex, _), forward ->
+                Pair(queue, currentIndex to forward)
+            }.collectLatest { (queue, indexAndDirection) ->
+                val (currentIndex, forward) = indexAndDirection
+                val windowIndices = resolvePlayerWindowIndices(queue.size, currentIndex, forward)
+                if (windowIndices.isNotEmpty()) {
+                    val windowTracks = windowIndices.map { queue[it] }
+                    val keepIds = windowTracks.mapTo(HashSet(windowTracks.size)) { it.id }
+                    playerWindowJob?.cancel()
+                    playerWindowJob = launch(Dispatchers.IO) {
+                        preloadPlayerWindowArtwork(getApplication(), windowTracks, keepIds)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleLibraryThumbPreload(tracks: List<Track>) {
+        libraryPreloadJob?.cancel()
+        if (tracks.isEmpty()) return
+        libraryPreloadJob = viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            for (track in tracks) {
+                preloadLibraryTrackThumb(app, track)
+                yield()
             }
         }
     }
@@ -151,7 +201,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         controller.setFavorite(track.id in library.snapshot.value.favoriteTrackIds)
     }
 
-    fun playTrack(track: Track, queue: List<Track> = library.snapshot.value.tracks.sortedWithMode(settings.current.sortMode)) {
+    fun playTrack(
+        track: Track,
+        queue: List<Track> = lastQueuedTracks.takeIf { it.isNotEmpty() }
+            ?: library.snapshot.value.tracks.sortedWithMode(settings.current.sortMode),
+    ) {
         controller.setQueue(queue, track.id)
         selectTrack(track)
         mutableScreen.value = AppScreen.PLAYER

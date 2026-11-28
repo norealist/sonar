@@ -1,9 +1,11 @@
 package com.sonar.app.data
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -58,20 +60,33 @@ class PersistentLibraryRepository private constructor(context: Context) : Librar
 
     override val snapshot: StateFlow<LibrarySnapshot> = delegate.snapshot
 
-    override suspend fun addTracks(tracks: List<Track>) = persist { delegate.addTracks(tracks) }
-
-    override suspend fun removeTrack(trackId: String) = persist { delegate.removeTrack(trackId) }
-
-    override suspend fun setFavorite(trackId: String, favorite: Boolean) = persist {
-        delegate.setFavorite(trackId, favorite)
+    override suspend fun addTracks(tracks: List<Track>) {
+        delegate.addTracks(tracks)
+        persistTracksAndFavorites()
     }
 
-    private suspend fun persist(operation: suspend () -> Unit) {
-        operation()
+    override suspend fun removeTrack(trackId: String) {
+        delegate.removeTrack(trackId)
+        persistTracksAndFavorites()
+    }
+
+    override suspend fun setFavorite(trackId: String, favorite: Boolean) {
+        delegate.setFavorite(trackId, favorite)
+        val favoritesJson = withContext(Dispatchers.Default) {
+            JSONArray(delegate.snapshot.value.favoriteTrackIds.toList()).toString()
+        }
+        preferences.edit().putString("favorites", favoritesJson).apply()
+    }
+
+    private suspend fun persistTracksAndFavorites() {
         val state = delegate.snapshot.value
+        val (tracksJson, favoritesJson) = withContext(Dispatchers.Default) {
+            JSONArray(state.tracks.map { it.toJson() }).toString() to
+                JSONArray(state.favoriteTrackIds.toList()).toString()
+        }
         preferences.edit()
-            .putString("tracks", JSONArray(state.tracks.map { it.toJson() }).toString())
-            .putString("favorites", JSONArray(state.favoriteTrackIds.toList()).toString())
+            .putString("tracks", tracksJson)
+            .putString("favorites", favoritesJson)
             .apply()
     }
 

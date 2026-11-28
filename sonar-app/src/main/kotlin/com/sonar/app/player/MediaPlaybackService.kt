@@ -11,11 +11,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -23,18 +21,19 @@ import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
-import android.util.LruCache
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import com.sonar.app.MainActivity
 import com.sonar.app.R
 import com.sonar.app.data.Track
+import com.sonar.app.ui.loadTrackArtwork
 import com.sonar.core.PlayerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,8 +53,6 @@ class MediaPlaybackService : Service() {
     private var hasAudioFocus = false
     private var resumeOnFocusGain = false
     private var isForegroundService = false
-
-    private val artworkCache = LruCache<String, Bitmap>(20)
 
     private var lastTrackId: String? = null
     private var lastIsPlaying: Boolean? = null
@@ -252,15 +249,32 @@ class MediaPlaybackService : Service() {
         stateJob = serviceScope.launch {
             PlayerControllerHolder.controllerFlow.collectLatest { controller ->
                 if (controller != null && !controller.isReleased) {
-                    controller.state.collectLatest { state ->
-                        handleStateUpdate(state)
+                    coroutineScope {
+                        launch {
+                            controller.state.collectLatest { state ->
+                                handleStateUpdate(state, controller.progress.value)
+                            }
+                        }
+                        launch {
+                            controller.progress.collectLatest { progress ->
+                                handleProgressUpdate(controller.state.value, progress)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun handleStateUpdate(state: PlayerUiState) {
+    private fun handleProgressUpdate(state: PlayerUiState, progress: PlaybackProgress) {
+        if (!state.isPlaying) return
+        if (Math.abs(progress.positionMs - lastPositionMs) > 2500L) {
+            lastPositionMs = progress.positionMs
+            updateMediaSessionState(state, progress.positionMs)
+        }
+    }
+
+    private fun handleStateUpdate(state: PlayerUiState, progress: PlaybackProgress) {
         val currentTrack = state.selectedTrack
         val isPlaying = state.isPlaying
         val coreState = state.coreState
@@ -269,7 +283,6 @@ class MediaPlaybackService : Service() {
         val playStateChanged = isPlaying != lastIsPlaying || coreState != lastCoreState
         val repeatChanged = state.repeatMode != lastRepeatMode
         val shuffleChanged = state.shuffle != lastShuffle
-        val positionDiscontinuity = Math.abs(state.positionMs - lastPositionMs) > 2500L
 
         // Manage WakeLock to prevent CPU sleeping during background playback
         if (isPlaying) {
@@ -279,27 +292,28 @@ class MediaPlaybackService : Service() {
             releaseWakeLock()
         }
 
-        if (trackChanged || playStateChanged || repeatChanged || shuffleChanged || (isPlaying && positionDiscontinuity)) {
+        if (trackChanged || playStateChanged || repeatChanged || shuffleChanged) {
             lastTrackId = currentTrack?.id
             lastIsPlaying = isPlaying
             lastCoreState = coreState
-            lastPositionMs = state.positionMs
+            lastPositionMs = progress.positionMs
             lastRepeatMode = state.repeatMode
             lastShuffle = state.shuffle
 
-            updateMediaSessionState(state)
+            updateMediaSessionState(state, progress.positionMs)
 
             if (trackChanged || playStateChanged) {
                 if (currentTrack != null) {
-                    serviceScope.launch(Dispatchers.IO) {
-                        val cachedArt = artworkCache.get(currentTrack.id) ?: loadArtwork(currentTrack)?.also {
-                            artworkCache.put(currentTrack.id, it)
-                        }
-                        withContext(Dispatchers.Main.immediate) {
-                            updateMediaSessionMetadata(currentTrack, cachedArt)
-                            updateNotificationUi(currentTrack, isPlaying, cachedArt)
-                            updateMediaSessionState(state)
-                        }
+                    serviceScope.launch {
+                        val cachedArt = loadTrackArtwork(
+                            context = this@MediaPlaybackService,
+                            track = currentTrack,
+                            extractPalette = false,
+                            maxDimensionPx = 720,
+                        ).bitmap
+                        updateMediaSessionMetadata(currentTrack, cachedArt)
+                        updateNotificationUi(currentTrack, isPlaying, cachedArt)
+                        updateMediaSessionState(state, PlayerControllerHolder.controller?.progress?.value?.positionMs ?: progress.positionMs)
                     }
                 } else {
                     updateMediaSessionMetadata(null, null)
@@ -309,7 +323,7 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun updateMediaSessionState(state: PlayerUiState) {
+    private fun updateMediaSessionState(state: PlayerUiState, positionMs: Long) {
         if (!::mediaSession.isInitialized) return
 
         val playbackState = when (state.coreState) {
@@ -346,7 +360,7 @@ class MediaPlaybackService : Service() {
                 .setActions(actions)
                 .setState(
                     playbackState,
-                    state.positionMs,
+                    positionMs,
                     if (state.isPlaying) 1.0f else 0.0f,
                     SystemClock.elapsedRealtime()
                 )
@@ -467,25 +481,6 @@ class MediaPlaybackService : Service() {
         }
 
         return builder.build()
-    }
-
-    private fun loadArtwork(track: Track): Bitmap? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(this, track.contentUri)
-            val pictureBytes = retriever.embeddedPicture
-            if (pictureBytes != null && pictureBytes.isNotEmpty()) {
-                BitmapFactory.decodeByteArray(pictureBytes, 0, pictureBytes.size)
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        } finally {
-            try {
-                retriever.release()
-            } catch (_: Exception) {}
-        }
     }
 
     private fun acquireWakeLock() {

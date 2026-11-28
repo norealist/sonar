@@ -131,7 +131,7 @@ fun ArtistScreen(
     val palette = hero.palette
     val animatedBg by animateColorAsState(palette.background, tween(400, easing = ExpressiveEasing), label = "artistBg")
     val sectionTitle = stringResource(R.string.artist_tracks_on_device)
-    val groups = artistTrackGroups(artist, tracks, sectionTitle)
+    val groups = remember(artist, tracks, sectionTitle) { artistTrackGroups(artist, tracks, sectionTitle) }
 
     DisposableEffect(window) {
         if (window == null) return@DisposableEffect onDispose { }
@@ -240,7 +240,7 @@ private fun ArtistPortraitGrid(
         contentPadding = PaddingValues(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
+        item(key = "hero", contentType = "hero") {
             ArtistPortraitHeroHeader(
                 artist = artist,
                 hero = hero,
@@ -252,7 +252,7 @@ private fun ArtistPortraitGrid(
             )
         }
         groups.forEachIndexed { groupIndex, group ->
-            item(key = "header:${group.title}") {
+            item(key = "header:${group.title}", contentType = "header") {
                 ArtistSectionHeader(
                     title = group.title,
                     grid = true,
@@ -261,7 +261,7 @@ private fun ArtistPortraitGrid(
                 )
             }
             group.singles.chunked(2).forEachIndexed { rowIndex, row ->
-                item(key = "grid:${groupIndex}:$rowIndex") {
+                item(key = "grid:${groupIndex}:$rowIndex", contentType = "grid_row") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -302,7 +302,7 @@ private fun ArtistPortraitList(
         contentPadding = PaddingValues(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        item {
+        item(key = "hero", contentType = "hero") {
             ArtistPortraitHeroHeader(
                 artist = artist,
                 hero = hero,
@@ -314,7 +314,7 @@ private fun ArtistPortraitList(
             )
         }
         groups.forEachIndexed { groupIndex, group ->
-            item(key = "header:${group.title}") {
+            item(key = "header:${group.title}", contentType = "header") {
                 ArtistSectionHeader(
                     title = group.title,
                     grid = false,
@@ -322,7 +322,11 @@ private fun ArtistPortraitList(
                     showToggle = groupIndex == 0,
                 )
             }
-            columnItems(group.singles, key = { "list:$groupIndex:${it.trackId ?: "${it.artist}:${it.title}:${it.coverAsset}"}" }) { single ->
+            columnItems(
+                items = group.singles,
+                key = { "list:$groupIndex:${it.trackId ?: "${it.artist}:${it.title}:${it.coverAsset}"}" },
+                contentType = { "list_item" },
+            ) { single ->
                 ArtistList(
                     single = single,
                     playable = playableTrack(single, group.tracks),
@@ -380,7 +384,11 @@ private fun ArtistExpandedLayout(
                             showToggle = groupIndex == 0,
                         )
                     }
-                    gridItems(group.singles, key = { "grid:$groupIndex:${it.trackId ?: "${it.artist}:${it.title}:${it.coverAsset}"}" }) { single ->
+                    gridItems(
+                        items = group.singles,
+                        key = { "grid:$groupIndex:${it.trackId ?: "${it.artist}:${it.title}:${it.coverAsset}"}" },
+                        contentType = { "grid_item" },
+                    ) { single ->
                         ArtistTile(
                             single = single,
                             playable = playableTrack(single, group.tracks),
@@ -397,7 +405,7 @@ private fun ArtistExpandedLayout(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 groups.forEachIndexed { groupIndex, group ->
-                    item(key = "header:${group.title}") {
+                    item(key = "header:${group.title}", contentType = "header") {
                         ArtistSectionHeader(
                             title = group.title,
                             grid = false,
@@ -406,7 +414,11 @@ private fun ArtistExpandedLayout(
                             showToggle = groupIndex == 0,
                         )
                     }
-                    columnItems(group.singles, key = { "list:$groupIndex:${it.trackId ?: "${it.artist}:${it.title}:${it.coverAsset}"}" }) { single ->
+                    columnItems(
+                        items = group.singles,
+                        key = { "list:$groupIndex:${it.trackId ?: "${it.artist}:${it.title}:${it.coverAsset}"}" },
+                        contentType = { "list_item" },
+                    ) { single ->
                         ArtistList(
                             single = single,
                             playable = playableTrack(single, group.tracks),
@@ -740,8 +752,8 @@ private fun ArtistTile(
     surface: Color,
     modifier: Modifier = Modifier,
 ) {
-    val artwork = rememberArtistArtwork(single.coverAsset, playable)
-    val tilePalette = remember(artwork.bitmap) { artwork.bitmap?.let(::extractArtistTilePalette) }
+    val artwork = rememberArtistArtwork(single.coverAsset, playable, includeTilePalette = true)
+    val tilePalette = artwork.tilePalette
     val tileSurface = tilePalette?.surface ?: surface
     val tileBorder = tilePalette?.border ?: Color.White.copy(alpha = .14f)
     val shape = RoundedCornerShape(26.dp)
@@ -793,8 +805,8 @@ private fun ArtistList(
     surface: Color,
     modifier: Modifier = Modifier,
 ) {
-    val artwork = rememberArtistArtwork(single.coverAsset, playable)
-    val tilePalette = remember(artwork.bitmap) { artwork.bitmap?.let(::extractArtistTilePalette) }
+    val artwork = rememberArtistArtwork(single.coverAsset, playable, includeTilePalette = true)
+    val tilePalette = artwork.tilePalette
     val tileSurface = tilePalette?.surface ?: surface
     val shape = RoundedCornerShape(16.dp)
 

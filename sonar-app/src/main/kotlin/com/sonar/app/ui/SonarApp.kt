@@ -174,7 +174,9 @@ import com.sonar.app.data.Sheet
 import com.sonar.app.data.SubControlMode
 import com.sonar.app.data.Track
 import com.sonar.app.data.trackIncludesArtist
+import com.sonar.app.player.PlaybackProgress
 import com.sonar.app.player.PlayerUiState
+import kotlinx.coroutines.flow.StateFlow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -314,6 +316,7 @@ fun SonarApp(
             ) {
                 PlayerScreen(
                     state = player,
+                    progressFlow = viewModel.progress,
                     onCollapse = { viewModel.navigate(AppScreen.LIBRARY) },
                     onSwipeNext = viewModel.controller::next,
                     onSwipePrevious = viewModel.controller::previous,
@@ -342,11 +345,16 @@ fun SonarApp(
                 modifier = Modifier.fillMaxSize().zIndex(20f),
             ) {
                 val selectedArtist = artist
+                val artistTracks = remember(library.tracks, selectedArtist) {
+                    if (selectedArtist == null) {
+                        emptyList()
+                    } else {
+                        library.tracks.filter { track -> trackIncludesArtist(track.artist, selectedArtist) }
+                    }
+                }
                 ArtistScreen(
                     artist = selectedArtist ?: "Unknown artist",
-                    tracks = library.tracks.filter { track ->
-                        selectedArtist != null && trackIncludesArtist(track.artist, selectedArtist)
-                    },
+                    tracks = artistTracks,
                     grid = settings.artistGrid,
                     onBack = { viewModel.navigate(AppScreen.LIBRARY) },
                     onToggleGrid = { viewModel.settings.update { it.copy(artistGrid = !it.artistGrid) } },
@@ -484,16 +492,22 @@ private fun LibraryScreen(
     var searchQuery by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
-    val normalizedQuery = searchQuery.trim().lowercase()
-    val filteredTracks = if (normalizedQuery.isBlank()) {
-        tracks
-    } else {
-        tracks.filter { track ->
-            listOf(track.title, track.artist, track.album, track.uri.substringAfterLast('/'))
-                .any { value -> value.lowercase().contains(normalizedQuery) }
+    val displayTracks = remember(tracks, searchQuery, sortMode) {
+        val query = searchQuery.trim().lowercase()
+        val filtered = if (query.isBlank()) {
+            tracks
+        } else {
+            tracks.filter { track ->
+                listOf(track.title, track.artist, track.album, track.uri.substringAfterLast('/'))
+                    .any { value -> value.lowercase().contains(query) }
+            }
         }
+        filtered.sortedWithMode(sortMode)
     }
-    val displayTracks = filteredTracks.sortedWithMode(sortMode)
+    val groupByArtist = sortMode == LibrarySortMode.ARTIST_ASC || sortMode == LibrarySortMode.ARTIST_DESC
+    val groupedTracks = remember(displayTracks, groupByArtist) {
+        if (groupByArtist) displayTracks.groupBy { it.artist } else emptyMap()
+    }
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listBottomPadding = navBottomPadding + if (hasMiniPlayer) 108.dp else 18.dp
     Scaffold(
@@ -628,13 +642,15 @@ private fun LibraryScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            if (sortMode == LibrarySortMode.ARTIST_ASC || sortMode == LibrarySortMode.ARTIST_DESC) displayTracks.groupBy { it.artist }.forEach { (artist, artistTracks) ->
-                                item(span = { GridItemSpan(maxLineSpan) }, key = "artist-$artist") { ArtistDivider(artist) }
-                                items(artistTracks, key = { it.id }) { track ->
-                                    TrackGridCard(track, onClick = { onTrack(track, displayTracks) })
+                            if (groupByArtist) {
+                                groupedTracks.forEach { (artist, artistTracks) ->
+                                    item(span = { GridItemSpan(maxLineSpan) }, key = "artist-$artist", contentType = "artist_divider") { ArtistDivider(artist) }
+                                    items(artistTracks, key = { it.id }, contentType = { "track_grid" }) { track ->
+                                        TrackGridCard(track, onClick = { onTrack(track, displayTracks) })
+                                    }
                                 }
                             } else {
-                                items(displayTracks, key = { it.id }) { track ->
+                                items(displayTracks, key = { it.id }, contentType = { "track_grid" }) { track ->
                                     TrackGridCard(track, onClick = { onTrack(track, displayTracks) })
                                 }
                             }
@@ -646,18 +662,20 @@ private fun LibraryScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            if (sortMode == LibrarySortMode.ARTIST_ASC || sortMode == LibrarySortMode.ARTIST_DESC) displayTracks.groupBy { it.artist }.forEach { (artist, artistTracks) ->
-                                item(key = "artist-$artist") { ArtistDivider(artist) }
-                                items(artistTracks, key = { it.id }) { track ->
-                                    TrackRow(
-                                        track = track,
-                                        selected = false,
-                                        onClick = { onTrack(track, displayTracks) },
-                                        onArtistClick = { onArtist(track.artist) },
-                                    )
+                            if (groupByArtist) {
+                                groupedTracks.forEach { (artist, artistTracks) ->
+                                    item(key = "artist-$artist", contentType = "artist_divider") { ArtistDivider(artist) }
+                                    items(artistTracks, key = { it.id }, contentType = { "track_row" }) { track ->
+                                        TrackRow(
+                                            track = track,
+                                            selected = false,
+                                            onClick = { onTrack(track, displayTracks) },
+                                            onArtistClick = { onArtist(track.artist) },
+                                        )
+                                    }
                                 }
                             } else {
-                                items(displayTracks, key = { it.id }) { track ->
+                                items(displayTracks, key = { it.id }, contentType = { "track_row" }) { track ->
                                     TrackRow(track, false, { onTrack(track, displayTracks) }, { onArtist(track.artist) })
                                 }
                             }
@@ -763,6 +781,7 @@ private fun Header(
 @Composable
 private fun PlayerScreen(
     state: PlayerUiState,
+    progressFlow: StateFlow<PlaybackProgress>,
     onCollapse: () -> Unit,
     onSwipeNext: () -> Unit,
     onSwipePrevious: () -> Unit,
@@ -788,7 +807,9 @@ private fun PlayerScreen(
         animationSpec = if (horizontalDragging) snap() else tween(220, easing = LinearOutSlowInEasing),
         label = "swipeOffset",
     )
-    var palette by remember(track?.id) { mutableStateOf(SonarThemePalette()) }
+    var palette by remember(track?.id) {
+        mutableStateOf(track?.id?.let(SonarPaletteCache.paletteCache::get) ?: SonarThemePalette())
+    }
     val animatedBg by animateColorAsState(palette.backgroundSurface, tween(500, easing = ExpressiveEasing), label = "playerBg")
     val animatedButtonControl by animateColorAsState(palette.buttonControl, tween(500, easing = ExpressiveEasing), label = "buttonControl")
     val animatedAccentVibrant by animateColorAsState(palette.accentVibrant, tween(500, easing = ExpressiveEasing), label = "accentVibrant")
@@ -797,14 +818,9 @@ private fun PlayerScreen(
     val animatedButtonRepeat by animateColorAsState(palette.buttonRepeat, tween(500, easing = ExpressiveEasing), label = "buttonRepeat")
     val animatedScrubberColor by animateColorAsState(palette.scrubberColor, tween(500, easing = ExpressiveEasing), label = "scrubberColor")
     val animatedArtworkGlow by animateColorAsState(palette.artworkGlow, tween(500, easing = ExpressiveEasing), label = "artworkGlow")
-    var scrub by remember(track?.id) { mutableFloatStateOf(0f) }
-    val duration = state.durationMs.coerceAtLeast(1L)
     val artworkScale by animateFloatAsState(if (state.isPlaying) 1.02f else 1f, animationSpec = tween(400, easing = SpringBounce), label = "artworkScale")
     val artworkShadow by animateDpAsState(if (state.isPlaying) 18.dp else 12.dp, animationSpec = tween(400, easing = ExpressiveEasing), label = "artworkShadow")
     val artworkGlow by animateFloatAsState(if (state.isPlaying) .45f else 0f, animationSpec = tween(400, easing = ExpressiveEasing), label = "artworkGlow")
-    LaunchedEffect(state.positionMs, state.isSeeking) {
-        if (!state.isSeeking) scrub = state.positionMs.toFloat().coerceIn(0f, duration.toFloat())
-    }
     val swipeModifier = Modifier.pointerInput(Unit) {
         detectHorizontalDragGestures(
             onDragStart = { horizontalDragging = true },
@@ -865,19 +881,19 @@ private fun PlayerScreen(
                     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(swipeModifier.width(380.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             ArtistHeader(track, state, animatedTextTrackInfo, Modifier.fillMaxWidth().padding(top = 4.dp), alignEnd = false, onArtist = onArtist, artistTranslationX = horizontalOffset)
-                            Artwork(track, Modifier.widthIn(max = 320.dp).align(Alignment.CenterHorizontally).aspectRatio(1f).graphicsLayer { translationX = horizontalOffset; scaleX = artworkScale; scaleY = artworkScale }.border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(32.dp)).shadow(artworkShadow, RoundedCornerShape(32.dp), ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f), spotColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f)).shadow(6.dp, RoundedCornerShape(32.dp), ambientColor = animatedArtworkGlow.copy(alpha = artworkGlow), spotColor = animatedArtworkGlow.copy(alpha = artworkGlow)), 32.dp, extractPalette = true, onPalette = { palette = it })
+                            Artwork(track, Modifier.widthIn(max = 320.dp).align(Alignment.CenterHorizontally).aspectRatio(1f).graphicsLayer { translationX = horizontalOffset; scaleX = artworkScale; scaleY = artworkScale }.border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(32.dp)).shadow(artworkShadow, RoundedCornerShape(32.dp), ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f), spotColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f)).shadow(6.dp, RoundedCornerShape(32.dp), ambientColor = animatedArtworkGlow.copy(alpha = artworkGlow), spotColor = animatedArtworkGlow.copy(alpha = artworkGlow)), 32.dp, extractPalette = true, highRes = true, onPalette = { palette = it })
                         }
-                        PlayerDetails(track, state, scrub, duration, onToggle, onPrevious, onNext, onSeek, onSeeking, { scrub = it }, onSubTap, onSubLongPress, onTimer, onQueue, onFavorite, onArtist, animatedButtonControl, animatedAccentVibrant, animatedButtonShuffle, animatedButtonRepeat, animatedScrubberColor, wide = true, Modifier.weight(1f))
+                        PlayerDetails(track, state, progressFlow, onToggle, onPrevious, onNext, onSeek, onSeeking, onSubTap, onSubLongPress, onTimer, onQueue, onFavorite, onArtist, animatedButtonControl, animatedAccentVibrant, animatedButtonShuffle, animatedButtonRepeat, animatedScrubberColor, wide = true, Modifier.weight(1f))
                     }
                 } else {
                     Column(swipeModifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         ArtistHeader(track, state, animatedTextTrackInfo, Modifier.fillMaxWidth().padding(top = 4.dp), alignEnd = true, onArtist = onArtist, artistTranslationX = horizontalOffset)
                         Spacer(Modifier.height(28.dp))
-                        Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f).graphicsLayer { translationX = horizontalOffset; scaleX = artworkScale; scaleY = artworkScale }.border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(36.dp)).shadow(artworkShadow, RoundedCornerShape(36.dp), ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f), spotColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f)).shadow(6.dp, RoundedCornerShape(36.dp), ambientColor = animatedArtworkGlow.copy(alpha = artworkGlow), spotColor = animatedArtworkGlow.copy(alpha = artworkGlow)), 36.dp, extractPalette = true, onPalette = { palette = it })
+                        Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f).graphicsLayer { translationX = horizontalOffset; scaleX = artworkScale; scaleY = artworkScale }.border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(36.dp)).shadow(artworkShadow, RoundedCornerShape(36.dp), ambientColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f), spotColor = Color.Black.copy(alpha = if (state.isPlaying) .5f else .4f)).shadow(6.dp, RoundedCornerShape(36.dp), ambientColor = animatedArtworkGlow.copy(alpha = artworkGlow), spotColor = animatedArtworkGlow.copy(alpha = artworkGlow)), 36.dp, extractPalette = true, highRes = true, onPalette = { palette = it })
                     }
                     Spacer(Modifier.height(6.dp))
                     Spacer(Modifier.weight(1f))
-                    PlayerDetails(track, state, scrub, duration, onToggle, onPrevious, onNext, onSeek, onSeeking, { scrub = it }, onSubTap, onSubLongPress, onTimer, onQueue, onFavorite, onArtist, animatedButtonControl, animatedAccentVibrant, animatedButtonShuffle, animatedButtonRepeat, animatedScrubberColor, wide = false, Modifier.fillMaxWidth())
+                    PlayerDetails(track, state, progressFlow, onToggle, onPrevious, onNext, onSeek, onSeeking, onSubTap, onSubLongPress, onTimer, onQueue, onFavorite, onArtist, animatedButtonControl, animatedAccentVibrant, animatedButtonShuffle, animatedButtonRepeat, animatedScrubberColor, wide = false, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -937,14 +953,12 @@ private fun ArtistHeader(
 private fun PlayerDetails(
     track: Track?,
     state: PlayerUiState,
-    scrub: Float,
-    duration: Long,
+    progressFlow: StateFlow<PlaybackProgress>,
     onToggle: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onSeek: (Long) -> Unit,
     onSeeking: (Boolean) -> Unit,
-    onScrubChange: (Float) -> Unit,
     onSubTap: () -> Unit,
     onSubLongPress: () -> Unit,
     onTimer: () -> Unit,
@@ -981,6 +995,10 @@ private fun PlayerDetails(
         1f
     }
     val defaultNoTrack = stringResource(R.string.player_no_track)
+    var scrubPreview by remember(track?.id) { mutableStateOf<Float?>(null) }
+    LaunchedEffect(state.isSeeking) {
+        if (!state.isSeeking) scrubPreview = null
+    }
     Column(modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
         val titleSize = 20.8.sp
         val displayTitle = track?.title?.let { title ->
@@ -996,48 +1014,92 @@ private fun PlayerDetails(
                     Text(title, color = Color.White, fontSize = titleSize, fontFamily = displayFontFor(title), fontWeight = FontWeight.ExtraBold, lineHeight = 22.9.sp, letterSpacing = displayTrackTitleSpacing(title), maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onTimer).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                Text(formatPlayerTime(scrub.toLong()), color = SonarText, style = TextStyle(fontFamily = PlayerBodyFont, fontSize = 15.2.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .5.sp, fontFeatureSettings = "tnum"))
-                Text("/", color = SonarText.copy(alpha = .5f), style = TextStyle(fontFamily = PlayerBodyFont, fontSize = 12.9.sp, fontFeatureSettings = "tnum"))
-                Text(formatPlayerTime(duration), color = SonarText, style = TextStyle(fontFamily = PlayerBodyFont, fontSize = 15.2.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .5.sp, fontFeatureSettings = "tnum"))
-                if (state.sleepTimer.isActive) Icon(Icons.Rounded.Bedtime, stringResource(R.string.cd_sleep_timer_active), tint = SonarText, modifier = Modifier.size(15.dp).graphicsLayer { alpha = moonAlpha; scaleX = moonScale; scaleY = moonScale })
-            }
+            PlayerTimerReadout(
+                progressFlow = progressFlow,
+                scrubPreview = scrubPreview,
+                sleepTimerActive = state.sleepTimer.isActive,
+                moonAlpha = moonAlpha,
+                moonScale = moonScale,
+                onTimer = onTimer,
+            )
         }
-        if (!wide) {
-            PlayerMiddleSection(
-                scrub = scrub,
-                duration = duration,
+        val scrubberContent = @Composable {
+            PlayerProgressScrubber(
+                trackId = track?.id,
+                progressFlow = progressFlow,
                 accent = scrubberColor,
+                isSeeking = state.isSeeking,
                 onSeek = onSeek,
                 onSeeking = onSeeking,
-                onScrubChange = onScrubChange,
+                onScrubPreview = { scrubPreview = it },
                 enabled = track != null,
             )
+        }
+        if (!wide) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 28.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.Top,
+            ) {
+                scrubberContent()
+            }
         } else {
-            PlayerScrubber(scrub, duration, scrubberColor, onSeek, onSeeking, onScrubChange, track != null)
+            scrubberContent()
         }
         ExpressiveControlGrid(state, onToggle, onPrevious, onNext, onFavorite, onQueue, onSubTap, onSubLongPress, buttonControl, accentVibrant, buttonShuffle, buttonRepeat, wide)
     }
 }
 
 @Composable
-private fun PlayerMiddleSection(
-    scrub: Float,
-    duration: Long,
+private fun PlayerTimerReadout(
+    progressFlow: StateFlow<PlaybackProgress>,
+    scrubPreview: Float?,
+    sleepTimerActive: Boolean,
+    moonAlpha: Float,
+    moonScale: Float,
+    onTimer: () -> Unit,
+) {
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    val duration = progress.durationMs.coerceAtLeast(1L)
+    val displayPos = scrubPreview?.toLong() ?: progress.positionMs.coerceIn(0L, duration)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onTimer).padding(horizontal = 8.dp, vertical = 3.dp)) {
+        Text(formatPlayerTime(displayPos), color = SonarText, style = TextStyle(fontFamily = PlayerBodyFont, fontSize = 15.2.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .5.sp, fontFeatureSettings = "tnum"))
+        Text("/", color = SonarText.copy(alpha = .5f), style = TextStyle(fontFamily = PlayerBodyFont, fontSize = 12.9.sp, fontFeatureSettings = "tnum"))
+        Text(formatPlayerTime(duration), color = SonarText, style = TextStyle(fontFamily = PlayerBodyFont, fontSize = 15.2.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .5.sp, fontFeatureSettings = "tnum"))
+        if (sleepTimerActive) Icon(Icons.Rounded.Bedtime, stringResource(R.string.cd_sleep_timer_active), tint = SonarText, modifier = Modifier.size(15.dp).graphicsLayer { alpha = moonAlpha; scaleX = moonScale; scaleY = moonScale })
+    }
+}
+
+@Composable
+private fun PlayerProgressScrubber(
+    trackId: String?,
+    progressFlow: StateFlow<PlaybackProgress>,
     accent: Color,
+    isSeeking: Boolean,
     onSeek: (Long) -> Unit,
     onSeeking: (Boolean) -> Unit,
-    onScrubChange: (Float) -> Unit,
+    onScrubPreview: (Float) -> Unit,
     enabled: Boolean,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 28.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.Top,
-    ) {
-        PlayerScrubber(scrub, duration, accent, onSeek, onSeeking, onScrubChange, enabled)
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    val duration = progress.durationMs.coerceAtLeast(1L)
+    var localScrub by remember(trackId) { mutableFloatStateOf(0f) }
+    LaunchedEffect(progress.positionMs, duration, isSeeking) {
+        if (!isSeeking) localScrub = progress.positionMs.toFloat().coerceIn(0f, duration.toFloat())
     }
+    PlayerScrubber(
+        value = localScrub,
+        duration = duration,
+        accent = accent,
+        onSeek = onSeek,
+        onSeeking = onSeeking,
+        onValueChange = { next ->
+            localScrub = next
+            onScrubPreview(next)
+        },
+        enabled = enabled,
+    )
 }
 
 private fun formatPlayerTime(milliseconds: Long): String {

@@ -86,9 +86,11 @@ fun Artwork(
     modifier: Modifier = Modifier,
     corner: Dp = 18.dp,
     extractPalette: Boolean = false,
+    highRes: Boolean = false,
     onPalette: (ArtworkPalette) -> Unit = {},
 ) {
-    val artwork = rememberTrackArtwork(track, extractPalette)
+    val maxPx = if (highRes) SonarPaletteCache.PLAYER_MAX_PX else SonarPaletteCache.THUMB_MAX_PX
+    val artwork = rememberTrackArtwork(track, extractPalette, maxDimensionPx = maxPx)
     LaunchedEffect(artwork.palette, artwork.bitmap, artwork.paletteReady) {
         if (artwork.bitmap != null && artwork.paletteReady) onPalette(artwork.palette)
     }

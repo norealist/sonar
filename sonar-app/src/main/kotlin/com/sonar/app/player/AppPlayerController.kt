@@ -17,22 +17,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
+
+data class PlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+)
 
 data class PlayerUiState(
     val queue: List<Track> = emptyList(),
     val currentIndex: Int = -1,
     val selectedTrack: Track? = null,
     val coreState: PlayerState = PlayerState.IDLE,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
     val outputDescription: String = "16-bit PCM",
     val outputBitDepth: Int? = 16,
     val audioSessionId: Int = 0,
@@ -58,6 +61,8 @@ class AppPlayerController(
     private val gateway = gatewayFactory(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow(PlayerUiState())
+    private val mutableProgress = MutableStateFlow(PlaybackProgress())
+    private val mutableAdvanceForward = MutableStateFlow(true)
     private var pollingJob: Job
     private var sleepJob: Job? = null
     private var wasPlayingBeforeSeek = false
@@ -69,6 +74,8 @@ class AppPlayerController(
         get() = released.get()
 
     val state: StateFlow<PlayerUiState> = mutableState.asStateFlow()
+    val progress: StateFlow<PlaybackProgress> = mutableProgress.asStateFlow()
+    val lastAdvanceForward: StateFlow<Boolean> = mutableAdvanceForward.asStateFlow()
 
     init {
         PlayerControllerHolder.setInstance(this)
@@ -119,7 +126,9 @@ class AppPlayerController(
         } else {
             originalQueue
         }
+        val prevIndex = state.value.currentIndex
         val index = targetQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        mutableAdvanceForward.value = prevIndex < 0 || index >= prevIndex
         mutableState.value = state.value.copy(
             queue = targetQueue,
             selectedTrack = track,
@@ -158,6 +167,7 @@ class AppPlayerController(
     }
 
     fun seekTo(positionMs: Long) {
+        mutableProgress.value = mutableProgress.value.copy(positionMs = positionMs)
         scope.launch {
             val result = withContext(Dispatchers.IO) { gateway.seekTo(positionMs) }
             publishResult(result)
@@ -190,7 +200,7 @@ class AppPlayerController(
 
     fun previous() {
         scope.launch {
-            if (state.value.positionMs > 3_000L) {
+            if (mutableProgress.value.positionMs > 3_000L) {
                 seekTo(0L)
             } else {
                 advance(forward = false, automatic = false)
@@ -300,6 +310,7 @@ class AppPlayerController(
 
     private suspend fun openSelected(autoplay: Boolean): SonarError {
         val track = state.value.selectedTrack ?: return publishResult(SonarError.ERR_FILE_NOT_FOUND)
+        mutableProgress.value = PlaybackProgress(0L, track.durationMs)
         val opened = withContext(Dispatchers.IO) { gateway.open(Uri.parse(track.uri)) }
         publishResult(opened)
         if (!opened.isOk || !autoplay) return opened
@@ -313,18 +324,16 @@ class AppPlayerController(
                         sampleRate = info.sampleRate,
                         sourceBitDepth = info.sourceBitDepth,
                     ),
-                    durationMs = info.durationMs,
                 )
+                mutableProgress.value = mutableProgress.value.copy(durationMs = info.durationMs)
             }
         }
         val played = withContext(Dispatchers.IO) { gateway.play() }
         publishResult(played)
         if (played.isOk) {
             withContext(Dispatchers.Main.immediate) {
-                mutableState.value = state.value.copy(
-                    positionMs = 0L,
-                    coreState = PlayerState.PLAYING,
-                )
+                mutableProgress.value = mutableProgress.value.copy(positionMs = 0L)
+                mutableState.value = state.value.copy(coreState = PlayerState.PLAYING)
             }
         }
         return played
@@ -349,6 +358,7 @@ class AppPlayerController(
             return
         }
         val track = current.queue[resolved]
+        mutableAdvanceForward.value = forward
         mutableState.value = state.value.copy(currentIndex = resolved, selectedTrack = track)
         settings.update { it.copy(selectedTrackId = track.id, selectedIndex = resolved) }
         openSelected(autoplay = true)
@@ -356,26 +366,63 @@ class AppPlayerController(
 
     private suspend fun pollCore() {
         while (currentCoroutineContext().isActive && !released.get()) {
-            val coreState = withContext(Dispatchers.IO) { gateway.state }
-            val position = withContext(Dispatchers.IO) { gateway.positionMs }
-            val info = withContext(Dispatchers.IO) { gateway.streamInfo }
-            val coreError = withContext(Dispatchers.IO) { gateway.error }
-            mutableState.value = state.value.copy(
-                coreState = coreState,
-                positionMs = if (state.value.isSeeking) state.value.positionMs else position,
-                durationMs = info?.durationMs ?: state.value.selectedTrack?.durationMs ?: 0L,
-                outputDescription = gateway.outputDescription,
-                outputBitDepth = gateway.outputBitDepth,
-                audioSessionId = gateway.audioSessionId,
-                error = coreError?.let { AppError(it.code, it.message) },
-            )
-            if (coreState == PlayerState.COMPLETED && lastObservedState != PlayerState.COMPLETED) {
+            val snapshot = withContext(Dispatchers.IO) {
+                CorePollSnapshot(
+                    coreState = gateway.state,
+                    positionMs = gateway.positionMs,
+                    durationMs = gateway.streamInfo?.durationMs,
+                    outputDescription = gateway.outputDescription,
+                    outputBitDepth = gateway.outputBitDepth,
+                    audioSessionId = gateway.audioSessionId,
+                    error = gateway.error?.let { AppError(it.code, it.message) },
+                )
+            }
+
+            val currentState = state.value
+            val resolvedDuration = snapshot.durationMs ?: currentState.selectedTrack?.durationMs ?: 0L
+            val nextPosition = if (currentState.isSeeking) mutableProgress.value.positionMs else snapshot.positionMs
+            val currentProgress = mutableProgress.value
+            if (currentProgress.positionMs != nextPosition || currentProgress.durationMs != resolvedDuration) {
+                mutableProgress.value = PlaybackProgress(nextPosition, resolvedDuration)
+            }
+
+            if (currentState.coreState != snapshot.coreState ||
+                currentState.outputDescription != snapshot.outputDescription ||
+                currentState.outputBitDepth != snapshot.outputBitDepth ||
+                currentState.audioSessionId != snapshot.audioSessionId ||
+                currentState.error != snapshot.error
+            ) {
+                mutableState.value = currentState.copy(
+                    coreState = snapshot.coreState,
+                    outputDescription = snapshot.outputDescription,
+                    outputBitDepth = snapshot.outputBitDepth,
+                    audioSessionId = snapshot.audioSessionId,
+                    error = snapshot.error,
+                )
+            }
+
+            if (snapshot.coreState == PlayerState.COMPLETED && lastObservedState != PlayerState.COMPLETED) {
                 advance(forward = true, automatic = true)
             }
-            lastObservedState = coreState
-            delay(175L)
+            lastObservedState = snapshot.coreState
+            val intervalMs = if (snapshot.coreState == PlayerState.PLAYING || snapshot.coreState == PlayerState.BUFFERING) {
+                175L
+            } else {
+                650L
+            }
+            delay(intervalMs)
         }
     }
+
+    private data class CorePollSnapshot(
+        val coreState: PlayerState,
+        val positionMs: Long,
+        val durationMs: Long?,
+        val outputDescription: String,
+        val outputBitDepth: Int?,
+        val audioSessionId: Int,
+        val error: AppError?,
+    )
 
     private fun publishResult(error: SonarError): SonarError {
         if (!error.isOk) mutableState.value = state.value.copy(error = AppError(error.code, error.message))
