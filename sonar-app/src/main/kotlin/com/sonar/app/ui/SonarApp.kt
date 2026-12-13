@@ -4,12 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.sonar.app.HapticHelper
+import com.sonar.app.data.ALL_TRACKS_PLAYLIST_ID
+import com.sonar.app.data.FAVORITES_PLAYLIST_ID
 import com.sonar.app.data.LibrarySortMode
 import com.sonar.app.data.sortedWithMode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -129,7 +133,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -263,6 +269,7 @@ fun SonarApp(
                 composable(AppScreen.LIBRARY.route) {
                     LibraryScreen(
                         tracks = library.tracks,
+                        favoriteTrackIds = library.favoriteTrackIds,
                         grid = settings.libraryGrid,
                         columns = settings.gridColumns,
                         sortMode = settings.sortMode,
@@ -273,7 +280,7 @@ fun SonarApp(
                         onToggleGrid = { viewModel.settings.update { it.copy(libraryGrid = !it.libraryGrid) } },
                         onToggleGridColumn = { columns -> viewModel.settings.update { it.copy(gridColumns = columns) } },
                         onSortMode = viewModel::setSortMode,
-                        onTrack = { track, queue -> viewModel.playTrack(track, queue) },
+                        onTrack = { track, queue, playlistId -> viewModel.playTrack(track, queue, playlistId) },
                         onArtist = viewModel::openArtist,
                     )
                 }
@@ -473,6 +480,7 @@ private val LibrarySortMode.labelRes: Int
 @Composable
 private fun LibraryScreen(
     tracks: List<Track>,
+    favoriteTrackIds: Set<String>,
     grid: Boolean,
     columns: Int,
     sortMode: LibrarySortMode,
@@ -483,16 +491,20 @@ private fun LibraryScreen(
     onToggleGrid: () -> Unit,
     onToggleGridColumn: (Int) -> Unit,
     onSortMode: (LibrarySortMode) -> Unit,
-    onTrack: (Track, List<Track>) -> Unit,
+    onTrack: (Track, List<Track>, String) -> Unit,
     onArtist: (String) -> Unit,
 ) {
     var showColumns by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
-    val gridState = rememberLazyGridState()
-    val displayTracks = remember(tracks, searchQuery, sortMode) {
+    val pagerState = rememberPagerState(pageCount = { 2 })
+    val coroutineScope = rememberCoroutineScope()
+    val allListState = rememberLazyListState()
+    val allGridState = rememberLazyGridState()
+    val favListState = rememberLazyListState()
+    val favGridState = rememberLazyGridState()
+    val allDisplayTracks = remember(tracks, searchQuery, sortMode) {
         val query = searchQuery.trim().lowercase()
         val filtered = if (query.isBlank()) {
             tracks
@@ -504,9 +516,15 @@ private fun LibraryScreen(
         }
         filtered.sortedWithMode(sortMode)
     }
+    val favDisplayTracks = remember(allDisplayTracks, favoriteTrackIds) {
+        allDisplayTracks.filter { it.id in favoriteTrackIds }
+    }
     val groupByArtist = sortMode == LibrarySortMode.ARTIST_ASC || sortMode == LibrarySortMode.ARTIST_DESC
-    val groupedTracks = remember(displayTracks, groupByArtist) {
-        if (groupByArtist) displayTracks.groupBy { it.artist } else emptyMap()
+    val allGroupedTracks = remember(allDisplayTracks, groupByArtist) {
+        if (groupByArtist) allDisplayTracks.groupBy { it.artist } else emptyMap()
+    }
+    val favGroupedTracks = remember(favDisplayTracks, groupByArtist) {
+        if (groupByArtist) favDisplayTracks.groupBy { it.artist } else emptyMap()
     }
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listBottomPadding = navBottomPadding + if (hasMiniPlayer) 108.dp else 18.dp
@@ -563,8 +581,13 @@ private fun LibraryScreen(
                     ),
                 )
             }
+            val activeCountText = if (pagerState.currentPage == 1) {
+                stringResource(R.string.library_favorites_count_header, favDisplayTracks.size)
+            } else {
+                stringResource(R.string.library_tracks_count_header, allDisplayTracks.size)
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.library_tracks_count_header, displayTracks.size), color = Color.White, fontFamily = RubikFont, fontSize = 9.6.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .8.sp, modifier = Modifier.weight(1f))
+                Text(activeCountText, color = Color.White, fontFamily = RubikFont, fontSize = 9.6.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = .8.sp, modifier = Modifier.weight(1f))
                 Row(
                     Modifier.offset(x = (-4).dp).clickable { sortMenuOpen = !sortMenuOpen }.padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -601,84 +624,84 @@ private fun LibraryScreen(
                     }
                 }
             }
+            LibraryPlaylistTabs(
+                selectedPage = pagerState.currentPage,
+                pageOffsetFraction = pagerState.currentPageOffsetFraction,
+                onSelectPage = { target ->
+                    coroutineScope.launch { pagerState.animateScrollToPage(target) }
+                },
+            )
             LaunchedEffect(sortMode, searchQuery) {
-                listState.scrollToItem(0)
-                gridState.scrollToItem(0)
+                allListState.scrollToItem(0)
+                allGridState.scrollToItem(0)
+                favListState.scrollToItem(0)
+                favGridState.scrollToItem(0)
             }
-            if (tracks.isEmpty()) {
-                EmptyLibrary(onImport, importing)
-            } else if (displayTracks.isEmpty()) {
-                Column(Modifier.fillMaxWidth().padding(top = 70.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = SonarMuted, modifier = Modifier.size(44.dp))
-                    Text(stringResource(R.string.search_empty_title), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
-                    Text(stringResource(R.string.search_empty_subtitle), color = SonarMuted, fontSize = 13.sp)
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            val fadePx = 18.dp.toPx()
-                            val topStop = (fadePx / size.height).coerceIn(0.01f, 0.25f)
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    topStop to Color.Black,
-                                    1f to Color.Black,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
-                ) {
-                    if (grid) {
-                        LazyVerticalGrid(
-                            state = gridState,
-                            columns = GridCells.Fixed(columns),
-                            contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            if (groupByArtist) {
-                                groupedTracks.forEach { (artist, artistTracks) ->
-                                    item(span = { GridItemSpan(maxLineSpan) }, key = "artist-$artist", contentType = "artist_divider") { ArtistDivider(artist) }
-                                    items(artistTracks, key = { it.id }, contentType = { "track_grid" }) { track ->
-                                        TrackGridCard(track, onClick = { onTrack(track, displayTracks) })
-                                    }
-                                }
-                            } else {
-                                items(displayTracks, key = { it.id }, contentType = { "track_grid" }) { track ->
-                                    TrackGridCard(track, onClick = { onTrack(track, displayTracks) })
-                                }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val fadePx = 18.dp.toPx()
+                        val topStop = (fadePx / size.height).coerceIn(0.01f, 0.25f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                topStop to Color.Black,
+                                1f to Color.Black,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    val isFavoritesPage = page == 1
+                    val pageTracks = if (isFavoritesPage) favDisplayTracks else allDisplayTracks
+                    val pageGrouped = if (isFavoritesPage) favGroupedTracks else allGroupedTracks
+                    val pageListState = if (isFavoritesPage) favListState else allListState
+                    val pageGridState = if (isFavoritesPage) favGridState else allGridState
+                    val playlistId = if (isFavoritesPage) FAVORITES_PLAYLIST_ID else ALL_TRACKS_PLAYLIST_ID
+
+                    when {
+                        !isFavoritesPage && tracks.isEmpty() -> {
+                            EmptyLibrary(onImport, importing)
+                        }
+                        isFavoritesPage && favoriteTrackIds.isEmpty() -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 70.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Icon(Icons.Rounded.FavoriteBorder, contentDescription = null, tint = SonarMuted, modifier = Modifier.size(44.dp))
+                                Text(stringResource(R.string.favorites_empty_title), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                                Text(stringResource(R.string.favorites_empty_subtitle), color = SonarMuted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
                             }
                         }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            if (groupByArtist) {
-                                groupedTracks.forEach { (artist, artistTracks) ->
-                                    item(key = "artist-$artist", contentType = "artist_divider") { ArtistDivider(artist) }
-                                    items(artistTracks, key = { it.id }, contentType = { "track_row" }) { track ->
-                                        TrackRow(
-                                            track = track,
-                                            selected = false,
-                                            onClick = { onTrack(track, displayTracks) },
-                                            onArtistClick = { onArtist(track.artist) },
-                                        )
-                                    }
-                                }
-                            } else {
-                                items(displayTracks, key = { it.id }, contentType = { "track_row" }) { track ->
-                                    TrackRow(track, false, { onTrack(track, displayTracks) }, { onArtist(track.artist) })
-                                }
+                        pageTracks.isEmpty() -> {
+                            Column(Modifier.fillMaxSize().padding(top = 70.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = SonarMuted, modifier = Modifier.size(44.dp))
+                                Text(stringResource(R.string.search_empty_title), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                                Text(stringResource(R.string.search_empty_subtitle), color = SonarMuted, fontSize = 13.sp)
                             }
+                        }
+                        else -> {
+                            LibraryTrackCollection(
+                                tracks = pageTracks,
+                                groupedTracks = pageGrouped,
+                                groupByArtist = groupByArtist,
+                                favoriteTrackIds = favoriteTrackIds,
+                                grid = grid,
+                                columns = columns,
+                                listState = pageListState,
+                                gridState = pageGridState,
+                                listBottomPadding = listBottomPadding,
+                                onTrackClick = { track -> onTrack(track, pageTracks, playlistId) },
+                                onArtist = onArtist,
+                            )
                         }
                     }
                 }
@@ -700,6 +723,152 @@ private fun LibraryScreen(
                         sortMenuOpen = false
                     },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryPlaylistTabs(
+    selectedPage: Int,
+    pageOffsetFraction: Float,
+    onSelectPage: (Int) -> Unit,
+) {
+    val tabLabels = listOf(
+        stringResource(R.string.tab_all_tracks),
+        stringResource(R.string.tab_favorites),
+    )
+    val indicatorProgress = (selectedPage + pageOffsetFraction).coerceIn(0f, 1f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp)
+            .padding(top = 4.dp, bottom = 2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabLabels.forEachIndexed { index, label ->
+                val isSelected = selectedPage == index
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) Color.White else SonarMuted,
+                    animationSpec = tween(180),
+                    label = "tabColor$index",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectPage(index) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label.uppercase(),
+                        color = textColor,
+                        fontFamily = RubikFont,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        letterSpacing = 1.1.sp,
+                    )
+                }
+            }
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(Color.White.copy(alpha = .08f), RoundedCornerShape(2.dp)),
+        ) {
+            val tabWidth = maxWidth / 2f
+            Box(
+                modifier = Modifier
+                    .offset(x = tabWidth * indicatorProgress)
+                    .width(tabWidth)
+                    .height(2.5.dp)
+                    .background(Color.White, RoundedCornerShape(2.dp)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryTrackCollection(
+    tracks: List<Track>,
+    groupedTracks: Map<String, List<Track>>,
+    groupByArtist: Boolean,
+    favoriteTrackIds: Set<String>,
+    grid: Boolean,
+    columns: Int,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    listBottomPadding: androidx.compose.ui.unit.Dp,
+    onTrackClick: (Track) -> Unit,
+    onArtist: (String) -> Unit,
+) {
+    if (grid) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(columns),
+            contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            if (groupByArtist) {
+                groupedTracks.forEach { (artist, artistTracks) ->
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "artist-$artist", contentType = "artist_divider") { ArtistDivider(artist) }
+                    items(artistTracks, key = { it.id }, contentType = { "track_grid" }) { track ->
+                        TrackGridCard(
+                            track = track,
+                            isFavorite = track.id in favoriteTrackIds,
+                            columns = columns,
+                            onClick = { onTrackClick(track) },
+                        )
+                    }
+                }
+            } else {
+                items(tracks, key = { it.id }, contentType = { "track_grid" }) { track ->
+                    TrackGridCard(
+                        track = track,
+                        isFavorite = track.id in favoriteTrackIds,
+                        columns = columns,
+                        onClick = { onTrackClick(track) },
+                    )
+                }
+            }
+        }
+    } else {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            if (groupByArtist) {
+                groupedTracks.forEach { (artist, artistTracks) ->
+                    item(key = "artist-$artist", contentType = "artist_divider") { ArtistDivider(artist) }
+                    items(artistTracks, key = { it.id }, contentType = { "track_row" }) { track ->
+                        TrackRow(
+                            track = track,
+                            selected = false,
+                            isFavorite = track.id in favoriteTrackIds,
+                            onClick = { onTrackClick(track) },
+                            onArtistClick = { onArtist(track.artist) },
+                        )
+                    }
+                }
+            } else {
+                items(tracks, key = { it.id }, contentType = { "track_row" }) { track ->
+                    TrackRow(
+                        track = track,
+                        selected = false,
+                        isFavorite = track.id in favoriteTrackIds,
+                        onClick = { onTrackClick(track) },
+                        onArtistClick = { onArtist(track.artist) },
+                    )
+                }
             }
         }
     }
@@ -739,7 +908,13 @@ private fun SortMenu(
 }
 
 @Composable
-private fun TrackGridCard(track: Track, onClick: () -> Unit) {
+private fun TrackGridCard(
+    track: Track,
+    isFavorite: Boolean = false,
+    columns: Int = 2,
+    onClick: () -> Unit,
+) {
+    val compactBadge = columns >= 4
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = SonarOutline),
@@ -747,7 +922,15 @@ private fun TrackGridCard(track: Track, onClick: () -> Unit) {
         border = BorderStroke(1.dp, Color.White.copy(alpha = .12f)),
     ) {
         Column(Modifier.padding(10.dp)) {
-            Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 16.dp)
+            Artwork(
+                track = track,
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                corner = 16.dp,
+                isFavorite = isFavorite,
+                favoriteBadgeSize = if (compactBadge) 18.dp else 24.dp,
+                favoriteIconSize = if (compactBadge) 10.dp else 14.dp,
+                favoriteBadgePadding = if (compactBadge) 4.dp else 6.dp,
+            )
             Spacer(Modifier.height(9.dp))
             Text(track.title, fontWeight = FontWeight.ExtraBold, fontSize = 16.8.sp, lineHeight = 18.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(trackMeta(track), color = Color.White.copy(alpha = .45f), fontSize = 8.3.sp, letterSpacing = .88.sp, maxLines = 2, modifier = Modifier.padding(top = 6.dp))

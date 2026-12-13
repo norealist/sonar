@@ -28,11 +28,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.MoreVert
@@ -87,6 +89,10 @@ fun Artwork(
     corner: Dp = 18.dp,
     extractPalette: Boolean = false,
     highRes: Boolean = false,
+    isFavorite: Boolean = false,
+    favoriteBadgeSize: Dp = 24.dp,
+    favoriteIconSize: Dp = 14.dp,
+    favoriteBadgePadding: Dp = 6.dp,
     onPalette: (ArtworkPalette) -> Unit = {},
 ) {
     val maxPx = if (highRes) SonarPaletteCache.PLAYER_MAX_PX else SonarPaletteCache.THUMB_MAX_PX
@@ -118,6 +124,23 @@ fun Artwork(
                 )
             } else {
                 Icon(Icons.Rounded.Album, contentDescription = null, tint = Color.White.copy(alpha = .86f), modifier = Modifier.size(42.dp))
+            }
+        }
+        if (isFavorite) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(favoriteBadgePadding)
+                    .size(favoriteBadgeSize)
+                    .background(Color.Black.copy(alpha = .56f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(favoriteIconSize),
+                )
             }
         }
     }
@@ -189,6 +212,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 fun TrackRow(
     track: Track,
     selected: Boolean,
+    isFavorite: Boolean = false,
     onClick: () -> Unit,
     onArtistClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -212,7 +236,15 @@ fun TrackRow(
             modifier = Modifier.padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Artwork(track, Modifier.size(65.dp), 14.dp)
+            Artwork(
+                track = track,
+                modifier = Modifier.size(65.dp),
+                corner = 14.dp,
+                isFavorite = isFavorite,
+                favoriteBadgeSize = 18.dp,
+                favoriteIconSize = 10.dp,
+                favoriteBadgePadding = 4.dp,
+            )
             Spacer(Modifier.width(13.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(track.title, fontFamily = RubikFont, fontWeight = FontWeight.ExtraBold, fontSize = 15.7.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

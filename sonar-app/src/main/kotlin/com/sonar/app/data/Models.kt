@@ -3,6 +3,17 @@ package com.sonar.app.data
 import android.net.Uri
 
 const val DEFAULT_PLAYLIST_NAME = "Избранное"
+const val ALL_TRACKS_PLAYLIST_ID = "__all__"
+const val FAVORITES_PLAYLIST_ID = "__favorites__"
+
+data class Playlist(
+    val id: String,
+    val name: String,
+    val trackIds: List<String> = emptyList(),
+    val isSystem: Boolean = false,
+) {
+    companion object
+}
 
 data class Track(
     val id: String,
@@ -27,7 +38,17 @@ data class Track(
 data class LibrarySnapshot(
     val tracks: List<Track> = emptyList(),
     val favoriteTrackIds: Set<String> = emptySet(),
-)
+    val playlists: List<Playlist> = emptyList(),
+) {
+    fun tracksForPlaylist(playlistId: String): List<Track> = when (playlistId) {
+        ALL_TRACKS_PLAYLIST_ID -> tracks
+        FAVORITES_PLAYLIST_ID -> tracks.filter { it.id in favoriteTrackIds }
+        else -> {
+            val ids = playlists.firstOrNull { it.id == playlistId }?.trackIds?.toSet() ?: emptySet()
+            tracks.filter { it.id in ids }
+        }
+    }
+}
 
 enum class RepeatMode {
     OFF,

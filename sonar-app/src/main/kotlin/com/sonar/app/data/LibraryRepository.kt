@@ -34,6 +34,9 @@ class InMemoryLibraryRepository(
         mutable.value = mutable.value.copy(
             tracks = mutable.value.tracks.filterNot { it.id == trackId },
             favoriteTrackIds = mutable.value.favoriteTrackIds - trackId,
+            playlists = mutable.value.playlists.map { playlist ->
+                playlist.copy(trackIds = playlist.trackIds.filterNot { it == trackId })
+            },
         )
     }
 
@@ -80,13 +83,17 @@ class PersistentLibraryRepository private constructor(context: Context) : Librar
 
     private suspend fun persistTracksAndFavorites() {
         val state = delegate.snapshot.value
-        val (tracksJson, favoritesJson) = withContext(Dispatchers.Default) {
-            JSONArray(state.tracks.map { it.toJson() }).toString() to
-                JSONArray(state.favoriteTrackIds.toList()).toString()
+        val (tracksJson, favoritesJson, playlistsJson) = withContext(Dispatchers.Default) {
+            Triple(
+                JSONArray(state.tracks.map { it.toJson() }).toString(),
+                JSONArray(state.favoriteTrackIds.toList()).toString(),
+                JSONArray(state.playlists.map { it.toJson() }).toString(),
+            )
         }
         preferences.edit()
             .putString("tracks", tracksJson)
             .putString("favorites", favoritesJson)
+            .putString("playlists", playlistsJson)
             .apply()
     }
 
@@ -99,8 +106,29 @@ class PersistentLibraryRepository private constructor(context: Context) : Librar
             val array = JSONArray(preferences.getString("favorites", "[]"))
             List(array.length()) { index -> array.getString(index) }.toSet()
         }.getOrDefault(emptySet())
-        return LibrarySnapshot(tracks, favorites)
+        val playlists = runCatching {
+            val array = JSONArray(preferences.getString("playlists", "[]"))
+            List(array.length()) { index -> Playlist.fromJson(array.getJSONObject(index)) }
+        }.getOrDefault(emptyList())
+        return LibrarySnapshot(tracks, favorites, playlists)
     }
+}
+
+private fun Playlist.toJson() = JSONObject().apply {
+    put("id", id)
+    put("name", name)
+    put("trackIds", JSONArray(trackIds))
+    put("isSystem", isSystem)
+}
+
+private fun Playlist.Companion.fromJson(value: JSONObject): Playlist {
+    val idsArray = value.optJSONArray("trackIds") ?: JSONArray()
+    return Playlist(
+        id = value.getString("id"),
+        name = value.getString("name"),
+        trackIds = List(idsArray.length()) { index -> idsArray.getString(index) },
+        isSystem = value.optBoolean("isSystem", false),
+    )
 }
 
 private fun Track.toJson() = JSONObject().apply {

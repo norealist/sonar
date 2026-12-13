@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sonar.app.data.ALL_TRACKS_PLAYLIST_ID
 import com.sonar.app.data.AppScreen
 import com.sonar.app.data.DeezerArtistRepository
 import com.sonar.app.data.DeezerArtistState
@@ -52,6 +53,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val mutableError = MutableStateFlow<String?>(null)
     private val mutableLastSelectedTrack = MutableStateFlow<Track?>(null)
     private val mutableDeezerArtist = MutableStateFlow<DeezerArtistState>(DeezerArtistState.Idle)
+    private val mutableActivePlaylistId = MutableStateFlow(ALL_TRACKS_PLAYLIST_ID)
     private var deezerJob: Job? = null
     private var libraryPreloadJob: Job? = null
     private var playerWindowJob: Job? = null
@@ -64,27 +66,40 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val progress: StateFlow<PlaybackProgress> = controller.progress
     val lastSelectedTrack: StateFlow<Track?> = mutableLastSelectedTrack.asStateFlow()
     val deezerArtist: StateFlow<DeezerArtistState> = mutableDeezerArtist.asStateFlow()
+    val activePlaylistId: StateFlow<String> = mutableActivePlaylistId.asStateFlow()
     private var lastQueuedTracks: List<Track> = emptyList()
+    private var lastPreloadedLibraryTracks: List<Track> = emptyList()
 
     init {
         viewModelScope.launch {
             combine(
                 library.snapshot,
                 settings.settings.map { it.sortMode }.distinctUntilChanged(),
-            ) { snapshot, sortMode ->
-                val sorted = withContext(Dispatchers.Default) { snapshot.tracks.sortedWithMode(sortMode) }
-                Pair(sorted, snapshot.favoriteTrackIds)
-            }.collectLatest { (tracks, favoriteIds) ->
+                mutableActivePlaylistId,
+            ) { snapshot, sortMode, playlistId ->
+                val allSorted = withContext(Dispatchers.Default) { snapshot.tracks.sortedWithMode(sortMode) }
+                val queueTracks = if (playlistId == ALL_TRACKS_PLAYLIST_ID) {
+                    allSorted
+                } else {
+                    withContext(Dispatchers.Default) {
+                        snapshot.tracksForPlaylist(playlistId).sortedWithMode(sortMode)
+                    }
+                }
+                Triple(allSorted, queueTracks, snapshot.favoriteTrackIds)
+            }.collectLatest { (allTracks, queueTracks, favoriteIds) ->
+                if (allTracks != lastPreloadedLibraryTracks) {
+                    lastPreloadedLibraryTracks = allTracks
+                    scheduleLibraryThumbPreload(allTracks)
+                }
                 val activeTrackId = controller.state.value.selectedTrack?.id ?: settings.current.selectedTrackId
-                if (tracks != lastQueuedTracks || controller.state.value.queue.isEmpty()) {
-                    lastQueuedTracks = tracks
-                    controller.setQueue(tracks, activeTrackId)
-                    scheduleLibraryThumbPreload(tracks)
+                if (queueTracks != lastQueuedTracks || controller.state.value.queue.isEmpty()) {
+                    lastQueuedTracks = queueTracks
+                    controller.setQueue(queueTracks, activeTrackId)
                 }
                 controller.setFavorite(controller.state.value.selectedTrack?.let { it.id in favoriteIds } ?: false)
                 val targetId = controller.state.value.selectedTrack?.id ?: activeTrackId
                 targetId?.let { selectedId ->
-                    tracks.firstOrNull { it.id == selectedId }?.let { mutableLastSelectedTrack.value = it }
+                    allTracks.firstOrNull { it.id == selectedId }?.let { mutableLastSelectedTrack.value = it }
                 }
             }
         }
@@ -205,7 +220,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         track: Track,
         queue: List<Track> = lastQueuedTracks.takeIf { it.isNotEmpty() }
             ?: library.snapshot.value.tracks.sortedWithMode(settings.current.sortMode),
+        playlistId: String = ALL_TRACKS_PLAYLIST_ID,
     ) {
+        mutableActivePlaylistId.value = playlistId
+        lastQueuedTracks = queue
         controller.setQueue(queue, track.id)
         selectTrack(track)
         mutableScreen.value = AppScreen.PLAYER

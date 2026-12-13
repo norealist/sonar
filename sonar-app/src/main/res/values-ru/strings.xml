@@ -15,6 +15,11 @@
     <!-- Library Screen -->
     <string name="library_title_tracks">Треки на устройстве</string>
     <string name="library_tracks_count_header">ТРЕКИ НА УСТРОЙСТВЕ (%1$d)</string>
+    <string name="library_favorites_count_header">ИЗБРАННОЕ (%1$d)</string>
+    <string name="tab_all_tracks">Все</string>
+    <string name="tab_favorites">Избранное</string>
+    <string name="favorites_empty_title">В избранном пока пусто</string>
+    <string name="favorites_empty_subtitle">Нажмите на сердце в плеере, чтобы добавить треки</string>
     <string name="search_hint">Имя файла, трек или артист</string>
     <string name="search_open">Поиск</string>
     <string name="search_close">Закрыть поиск</string>
